@@ -6,7 +6,7 @@ Live at **https://logbook.puzzel.org** (not indexed by search engines).
 
 - Plain HTML, CSS and JavaScript. No build step.
 - Works offline; everything is saved on the device first.
-- Optional sync between devices through [Supabase](https://supabase.com).
+- Syncs between devices through [Supabase](https://supabase.com).
 - Installable on iPhone via *Share → Add to Home Screen*.
 
 ## Run locally
@@ -19,17 +19,18 @@ Then open http://localhost:5173.
 
 ## Set up sync (once)
 
-1. **Create a Supabase project** at [supabase.com](https://supabase.com) (the free plan is plenty).
-2. **Create the table:** open *SQL Editor*, paste [`supabase/schema.sql`](supabase/schema.sql), and click *Run*.
-3. **Let the email contain a code:** *Authentication → Emails → Templates*. In both **Magic Link** and **Confirm signup**, add a line such as:
+The Supabase database was created through the **Vercel Marketplace** (Supabase Free Plan) and is connected to the Vercel project. The table, row-level security and live updates come from [`supabase/schema.sql`](supabase/schema.sql), and [`config.js`](config.js) holds the public project URL and publishable key. Open the Supabase dashboard with `vercel integration open supabase logbook`.
+
+Remaining settings in the Supabase dashboard:
+
+1. **Let the email contain a code:** *Authentication → Emails → Templates*. In both **Magic Link** and **Confirm signup**, add a line such as:
    ```
    <p>Your code: <strong>{{ .Token }}</strong></p>
    ```
    (A code works inside the iPhone Home Screen app, where a link would open Safari instead.)
-4. **Allow your web addresses:** *Authentication → URL Configuration*. Set *Site URL* to `https://logbook.puzzel.org` and add `http://localhost:5173` under *Redirect URLs*.
-5. **Connect the app:** *Project Settings → API*. Copy the **Project URL** and the **anon / publishable key** into [`config.js`](config.js), then commit and push. This key is designed to be public; your data is protected by row-level security. Never use the `service_role` / secret key.
-6. **Sign in:** open the app → *Settings* (sliders icon) → enter your email → type the code.
-7. **Keep it yours:** after you have signed in on your devices, turn off *Authentication → Sign In / Providers → Allow new users to sign up*.
+2. **Allow your web addresses:** *Authentication → URL Configuration*. Set *Site URL* to `https://logbook.puzzel.org` and add `http://localhost:5173` under *Redirect URLs*.
+3. **Sign in:** open the app → *Settings* (sliders icon) → enter your email → type the code.
+4. **Keep it yours:** after you have signed in on your devices, turn off *Authentication → Sign In / Providers → Allow new users to sign up*.
 
 ## Deploy
 
