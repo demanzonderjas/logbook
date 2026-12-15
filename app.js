@@ -124,7 +124,7 @@ const PROMPTS = ['Start anywhere.', 'What’s on your mind?', 'What are you noti
   'What felt good today?', 'What are you curious about right now?', 'Write it out. Only you will read this.'];
 const promptFor = (date) => PROMPTS[Math.floor(asDate(date).getTime() / 864e5) % PROMPTS.length];
 
-const ui = { capture: 'task', taskFilter: 'all', showDone: false, focus: null, backHash: '#/journal', pending: false, signin: { mode: 'signin', email: '', error: '', notice: '' } };
+const ui = { capture: 'task', taskFilter: 'all', showDone: false, showLater: false, focus: null, backHash: '#/journal', pending: false, signin: { mode: 'signin', email: '', error: '', notice: '' } };
 
 // ── Pieces ───────────────────────────────────────────────────
 const projChip = (p) => p ? `<a class="chip proj" href="#/project/${p.id}" style="--c:${color(p.color)}">${esc(p.name)}</a>` : '';
@@ -166,8 +166,9 @@ function noteCard(n) {
 
 const sortOpen = (a, b) => (a.due || '9999').localeCompare(b.due || '9999') || (a.time || '99').localeCompare(b.time || '99') || a.created - b.created;
 const openTasks = () => store.all('tasks').filter((t) => !t.done);
-/** Repeating to-dos and appointments (anything with a time) live under Scheduled, not Tasks. */
-const isScheduled = (t) => !!(t.repeat || t.time);
+/** Appointments (anything with a time) and routines that skip days live under Scheduled.
+ *  Daily ones are always for today, so they stay with the regular tasks. */
+const isScheduled = (t) => (t.repeat ? t.repeat > 1 : !!t.time);
 /** Open tasks bucketed by when they're due. */
 const byWhen = (open, t) => [
   ['Overdue', open.filter((x) => x.due && x.due < t), 'warn'],
@@ -223,7 +224,7 @@ function tasksView() {
     ${capture({ kinds: ['task'], project: f !== 'all' && f !== 'none' ? f : '' })}
     <div class="tabs">
       <button class="${f === 'all' ? 'on' : ''}" data-action="filter" data-id="all">Everything</button>
-      ${projects.map((p) => `<button class="${f === p.id ? 'on' : ''}" data-action="filter" data-id="${p.id}">${esc(p.emoji)} ${esc(p.name)}</button>`).join('')}
+      ${projects.map((p) => `<button class="${f === p.id ? 'on' : ''}" data-action="filter" data-id="${p.id}" style="--c:${color(p.color)}"><span class="dot"></span>${esc(p.name)}</button>`).join('')}
       <button class="${f === 'none' ? 'on' : ''}" data-action="filter" data-id="none">Loose ends</button>
     </div>
     <section>
@@ -247,7 +248,7 @@ function scheduledView() {
     </section>
     <section>
       <h2>Repeating</h2>
-      ${routines.length ? taskList(routines) : '<p class="empty">No routines yet. Try “read for 30 minutes every day”.</p>'}
+      ${routines.length ? taskList(routines) : '<p class="empty">No routines yet. Try “water the plants every 3 days”.</p>'}
     </section>`;
 }
 
@@ -257,7 +258,7 @@ function projectCard(p) {
   const notes = store.all('notes').filter((n) => n.projectId === p.id).length;
   const pct = ts.length ? Math.round((done / ts.length) * 100) : 0;
   return `<a class="card project-card" href="#/project/${p.id}" style="--c:${color(p.color)}">
-    <span class="em">${esc(p.emoji)}</span><h3>${esc(p.name)}</h3>
+    <h3><span class="dot"></span>${esc(p.name)}</h3>
     ${p.description ? `<p>${esc(p.description)}</p>` : ''}
     <div class="progress"><span style="width:${pct}%"></span></div>
     <small>${ts.length - done} open · ${notes} note${notes === 1 ? '' : 's'}</small>
@@ -278,13 +279,17 @@ function projectView(id) {
   const p = store.get('projects', id);
   if (!p) return notFound();
   const ts = store.all('tasks').filter((t) => t.projectId === id);
-  const open = ts.filter((t) => !t.done).sort(sortOpen);
-  const done = ts.filter((t) => t.done).sort((a, b) => (b.doneAt || 0) - (a.doneAt || 0));
+  const open = ts.filter((t) => !t.done && !isScheduled(t)).sort(sortOpen);
+  const done = ts.filter((t) => t.done && !isScheduled(t)).sort((a, b) => (b.doneAt || 0) - (a.doneAt || 0));
+  const sched = ts.filter((t) => !t.done && isScheduled(t)).sort(sortOpen);
+  // Only what's due today (or overdue) by default; the rest waits behind a toggle.
+  const later = sched.filter((t) => t.due && t.due > todayStr());
+  const shown = ui.showLater ? sched : sched.filter((t) => !later.includes(t));
+  const appts = shown.filter((t) => !t.repeat), routines = shown.filter((t) => t.repeat);
   const notes = store.all('notes').filter((n) => n.projectId === id).sort((a, b) => b.updated - a.updated);
   return `<a class="back" href="#/projects">${icon('left')} Projects</a>
     <header class="page-head" style="margin-bottom:0">
-      <div class="row"><input class="emoji-input" value="${esc(p.emoji)}" data-bind="projects:${id}:emoji" aria-label="Emoji">
-      <input class="h1-input" value="${esc(p.name)}" data-bind="projects:${id}:name" placeholder="Project name"></div>
+      <div class="row"><span class="dot" style="--c:${color(p.color)}"></span><input class="h1-input" value="${esc(p.name)}" data-bind="projects:${id}:name" placeholder="Project name"></div>
       <textarea class="lede-input" rows="1" data-bind="projects:${id}:description" placeholder="What is this about?">${esc(p.description)}</textarea>
     </header>
     <div class="props">
@@ -298,6 +303,10 @@ function projectView(id) {
       ${open.length ? taskList(open, { showProject: false }) : '<p class="empty">No open tasks.</p>'}
       ${done.length ? `<div class="group-label"><button class="link-btn" data-action="show-done">${ui.showDone ? 'Hide' : 'Show'} ${done.length} completed</button></div>${ui.showDone ? taskList(done, { showProject: false }) : ''}` : ''}
     </section>
+    ${sched.length ? `<section><h2>Scheduled</h2>
+      ${shown.length ? groupList([['Appointments', appts], ['Repeating', routines]], { showProject: false }) : '<p class="empty">Nothing scheduled for today.</p>'}
+      ${later.length ? `<div class="group-label"><button class="link-btn" data-action="show-later">${ui.showLater ? 'Hide' : 'Show'} ${later.length} upcoming</button></div>` : ''}
+    </section>` : ''}
     <section><h2>Notes <span class="spacer"></span><button class="link-btn" data-action="new-note" data-id="note:${id}">+ New note</button></h2>
       ${notes.length ? `<div class="grid">${notes.map(noteCard).join('')}</div>` : '<p class="empty">No notes yet.</p>'}
     </section>
@@ -338,7 +347,7 @@ function noteView(id) {
       <label class="prop">Type <select data-bind="notes:${id}:kind">${Object.entries(KINDS).map(([k, v]) => `<option value="${k}" ${n.kind === k ? 'selected' : ''}>${v.label}</option>`).join('')}</select></label>
       ${isBook ? `<label class="prop">Status <select data-bind="notes:${id}:bookStatus">${Object.entries(BOOK_STATUS).map(([k, v]) => `<option value="${k}" ${(n.bookStatus || 'want') === k ? 'selected' : ''}>${v}</option>`).join('')}</select></label>
         <span class="prop">Rating <span class="rate">${[1, 2, 3, 4, 5].map((r) => `<button class="${r <= (n.rating || 0) ? 'on' : ''}" data-action="rate" data-id="${id}:${r}">★</button>`).join('')}</span></span>` : ''}
-      <label class="prop">Project <select data-bind="notes:${id}:projectId"><option value="">—</option>${projects.map((p) => `<option value="${p.id}" ${n.projectId === p.id ? 'selected' : ''}>${esc(p.emoji)} ${esc(p.name)}</option>`).join('')}</select></label>
+      <label class="prop">Project <select data-bind="notes:${id}:projectId"><option value="">—</option>${projects.map((p) => `<option value="${p.id}" ${n.projectId === p.id ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select></label>
       <label class="prop">Tags <input type="text" value="${esc((n.tags || []).join(', '))}" data-bind="notes:${id}:tags" placeholder="comma, separated"></label>
     </div>
     <div class="prose" data-edit="notes:${id}:body" data-placeholder="${isBook ? 'Thoughts, quotes, what stayed with you…' : 'Start writing…'}">${md(n.body)}</div>
@@ -434,7 +443,7 @@ function renderSidebar() {
   const open = openTasks();
   $('#openCount').textContent = open.filter((t) => !isScheduled(t)).length || '';
   $('#sideProjects').innerHTML = store.all('projects').filter((p) => p.status === 'active').map((p) =>
-    `<a class="side-project" href="#/project/${p.id}"><span class="em">${esc(p.emoji)}</span>${esc(p.name)}</a>`).join('')
+    `<a class="side-project" href="#/project/${p.id}" style="--c:${color(p.color)}"><span class="dot"></span>${esc(p.name)}</a>`).join('')
     || '<p class="subtle" style="font-size:13px;padding:0 10px;margin:0">No projects yet</p>';
 }
 
@@ -477,10 +486,14 @@ const taskDlg = $('#taskDialog');
 function openTask(id) {
   const t = store.get('tasks', id);
   if (!t) return;
-  taskDlg.innerHTML = `<form method="dialog" class="sheet">
-    <input class="sheet-title" value="${esc(t.title)}" data-bind="tasks:${id}:title">
+  const status = t.done
+    ? `${icon('check')} Completed${t.doneAt ? ` ${fmt(tsDay(t.doneAt), { day: 'numeric', month: 'short' })}` : ''} <span class="spacer"></span><span class="link-btn">Reopen</span>`
+    : `<span class="ring"></span> Open <span class="spacer"></span><span class="link-btn">Mark done</span>`;
+  taskDlg.innerHTML = `<form method="dialog" class="sheet" data-task="${id}">
+    <button type="button" class="sheet-status ${t.done ? 'is-done' : ''}" data-action="toggle" data-id="${id}">${status}</button>
+    <input class="sheet-title" value="${esc(t.title)}" data-bind="tasks:${id}:title" autofocus>
     <div class="row">
-      <label>Project<select data-bind="tasks:${id}:projectId"><option value="">— None</option>${store.all('projects').map((p) => `<option value="${p.id}" ${t.projectId === p.id ? 'selected' : ''}>${esc(p.emoji)} ${esc(p.name)}</option>`).join('')}</select></label>
+      <label>Project<select data-bind="tasks:${id}:projectId"><option value="">— None</option>${store.all('projects').map((p) => `<option value="${p.id}" ${t.projectId === p.id ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select></label>
       <label>Due<input type="date" value="${t.due || ''}" data-bind="tasks:${id}:due"></label>
     </div>
     <div class="row">
@@ -494,7 +507,7 @@ function openTask(id) {
     <textarea data-bind="tasks:${id}:notes" placeholder="Notes, links, details…">${esc(t.notes)}</textarea>
     <div class="sheet-actions"><button type="button" class="btn danger" data-action="del-task" data-id="${id}">Delete</button><button class="btn primary">Done</button></div>
   </form>`;
-  taskDlg.showModal();
+  if (!taskDlg.open) taskDlg.showModal();
 }
 taskDlg.addEventListener('close', render);
 taskDlg.addEventListener('click', (e) => { if (e.target === taskDlg) taskDlg.close(); });
@@ -506,14 +519,16 @@ const actions = {
     store.toggleTask(id);
     const next = !wasDone && t.nextId && store.get('tasks', t.nextId);
     if (next) toast(`Next one: ${dueInfo(next.due).label}`);
+    if (taskDlg.open && $('[data-task]', taskDlg)?.dataset.task === id) openTask(id);
   },
   'task-menu': openTask,
   'del-task'(id) { store.remove('tasks', id); taskDlg.close(); },
   'capture-kind'(k) { ui.capture = k; ui.focus = '[data-capture] input'; render(); },
   filter(id) { ui.taskFilter = id; render(); },
   'show-done'() { ui.showDone = !ui.showDone; render(); },
+  'show-later'() { ui.showLater = !ui.showLater; render(); },
   'new-project'() {
-    const p = store.add('projects', { name: '', emoji: '✳️', color: 'sage', description: '', status: 'active' });
+    const p = store.add('projects', { name: '', color: 'sage', description: '', status: 'active' });
     ui.focus = '.h1-input';
     location.hash = `#/project/${p.id}`;
   },
@@ -647,7 +662,7 @@ document.addEventListener('submit', (e) => {
     const when = p.due || due || (p.repeat || p.time ? todayStr() : null);
     store.add('tasks', { title: p.title, done: false, projectId: project || null, due: when, time: p.time, remind: p.time ? DEFAULT_REMIND : null, notes: '', repeat: p.repeat });
     const bits = [p.time && `${dueInfo(when).label} at ${p.time}, reminder 15 min before`, p.repeat && `repeats ${repeatLabel(p.repeat)}`].filter(Boolean);
-    if (bits.length) toast(bits.join(' · ').replace(/^./, (c) => c.toUpperCase()) + (route().view === 'tasks' ? ' — in Scheduled' : ''));
+    if (bits.length) toast(bits.join(' · ').replace(/^./, (c) => c.toUpperCase()) + (route().view === 'tasks' && isScheduled(p) ? ' — in Scheduled' : ''));
     else if (p.due && p.due !== due) toast(`Planned for ${dueInfo(p.due).label}`);
     ui.focus = '[data-capture] input';
     render();
@@ -668,7 +683,21 @@ $('#importFile').addEventListener('change', async (e) => {
 // ── Search ───────────────────────────────────────────────────
 const sDlg = $('#searchDialog'), sIn = $('#searchInput'), sRes = $('#searchResults');
 function openSearch() { sIn.value = ''; sRes.innerHTML = ''; sDlg.showModal(); sIn.focus(); }
-sDlg.addEventListener('click', (e) => { if (e.target === sDlg) sDlg.close(); if (e.target.closest('a')) sDlg.close(); });
+/** Open a search result: tasks pop up in place (done ones included); everything else is a page. */
+function openResult(a) {
+  sDlg.close();
+  if (a.dataset.task) openTask(a.dataset.task);
+  else location.hash = a.getAttribute('href');
+}
+sDlg.addEventListener('click', (e) => {
+  if (e.target === sDlg) return sDlg.close();
+  const a = e.target.closest('a');
+  if (a) { e.preventDefault(); openResult(a); }
+});
+sRes.addEventListener('mousemove', (e) => {
+  const a = e.target.closest('a');
+  if (a && !a.classList.contains('sel')) $$('a', sRes).forEach((x) => x.classList.toggle('sel', x === a));
+});
 sIn.addEventListener('input', () => {
   const q = sIn.value.trim().toLowerCase();
   if (!q) { sRes.innerHTML = ''; return; }
@@ -676,13 +705,28 @@ sIn.addEventListener('input', () => {
   const r = [];
   store.all('projects').forEach((p) => hit(p.name, p.description) && r.push([`#/project/${p.id}`, 'projects', p.name, 'Project']));
   store.all('notes').forEach((n) => hit(n.title, n.body, n.author, (n.tags || []).join(' ')) && r.push([`#/note/${n.id}`, KINDS[n.kind]?.icon || 'notes', n.title || 'Untitled', KINDS[n.kind]?.label]));
-  store.all('tasks').forEach((t) => hit(t.title, t.notes) && r.push([t.projectId ? `#/project/${t.projectId}` : '#/tasks', 'tasks', t.title, t.done ? 'Done' : 'Task']));
+  const ts = store.all('tasks').filter((t) => hit(t.title, t.notes)).sort((a, b) => a.done - b.done || sortOpen(a, b));
+  ts.forEach((t) => {
+    const p = t.projectId && store.get('projects', t.projectId);
+    const where = p ? ` · ${p.name}` : '';
+    const when = t.doneAt ? ' ' + fmt(tsDay(t.doneAt), { day: 'numeric', month: 'short' }) : '';
+    r.push(['#', t.done ? 'check' : 'tasks', t.title, (t.done ? 'Done' + when : isScheduled(t) ? 'Scheduled' : 'Task') + where, t.id]);
+  });
   Object.entries(store.data.days).forEach(([d, v]) => hit(v.body) && r.push([d === todayStr() ? '#/today' : `#/day/${d}`, 'journal', fmt(d, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' }), plain(v.body, 40)]));
-  sRes.innerHTML = r.slice(0, 30).map(([h, i, t, s], k) => `<li><a href="${h}" class="${k ? '' : 'sel'}">${icon(i)}<span class="t">${esc(t)}</span><small>${esc(s)}</small></a></li>`).join('')
+  sRes.innerHTML = r.slice(0, 30).map(([h, i, t, s, task], k) => `<li><a href="${h}" class="${k ? '' : 'sel'}"${task ? ` data-task="${task}"` : ''}>${icon(i)}<span class="t">${esc(t)}</span><small>${esc(s)}</small></a></li>`).join('')
     || '<li class="empty" style="padding:10px 12px">Nothing found</li>';
 });
 sIn.addEventListener('keydown', (e) => {
-  if (e.key === 'Enter') { const a = $('a.sel', sRes); if (a) { location.hash = a.getAttribute('href'); sDlg.close(); } }
+  if (e.key === 'Enter') { e.preventDefault(); const a = $('a.sel', sRes); if (a) openResult(a); }
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    e.preventDefault();
+    const all = $$('a', sRes);
+    if (!all.length) return;
+    const i = all.findIndex((x) => x.classList.contains('sel'));
+    const n = (i + (e.key === 'ArrowDown' ? 1 : -1) + all.length) % all.length;
+    all.forEach((x, k) => x.classList.toggle('sel', k === n));
+    all[n].scrollIntoView({ block: 'nearest' });
+  }
 });
 
 // ── Settings & sync ──────────────────────────────────────────

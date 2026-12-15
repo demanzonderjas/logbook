@@ -44,7 +44,7 @@ function seed() {
   data.pristine = true; // untouched sample data: replaced by your synced data on first sign-in
   const pid = uid();
   data.projects.push({
-    id: pid, name: 'Logbook itself', emoji: '🌿', color: 'sage',
+    id: pid, name: 'Logbook itself', color: 'sage',
     description: 'Making this a lovely place to work and think.',
     status: 'active', created: now, updated: now,
   });
