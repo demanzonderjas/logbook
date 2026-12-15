@@ -1,5 +1,6 @@
 import { store, todayStr, addDays } from './store.js';
 import { sync } from './sync.js';
+import { initNotifications } from './notify.js';
 
 // ── Helpers ──────────────────────────────────────────────────
 const $ = (s, r = document) => r.querySelector(s);
@@ -37,6 +38,7 @@ const ICONS = {
   repeat: '<path d="m17 2 4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="m7 22-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/>',
   sliders: '<path d="M4 6h9M17 6h3M4 12h3M11 12h9M4 18h11M19 18h1"/><circle cx="15" cy="6" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="18" r="2"/>',
   expand: '<path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/>',
+  bell: '<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.9 1.9 0 0 0 3.4 0"/>',
   close: '<path d="M6 6l12 12M18 6 6 18"/>',
 };
 const icon = (n) => `<svg class="i" viewBox="0 0 24 24">${ICONS[n] || ''}</svg>`;
@@ -94,6 +96,28 @@ function parseRepeat(text) {
   return { title: text.slice(0, m.index).trim() || text, repeat: repeat > 0 ? repeat : null };
 }
 
+const WEEKDAYS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
+/** "Dentist tomorrow at 14:30 every 7 days" → title, due, time, repeat */
+function parseTask(text) {
+  let { title, repeat } = parseRepeat(text);
+  let due = null, time = null;
+  const tm = title.match(/(^|\s)(?:at\s+)?([01]?\d|2[0-3])[:.]([0-5]\d)(?=\s|$)/i);
+  if (tm) { time = `${tm[2].padStart(2, '0')}:${tm[3]}`; title = title.replace(tm[0], ' '); }
+  const dm = title.match(/(^|\s)(?:on\s+)?(today|tomorrow|sunday|monday|tuesday|wednesday|thursday|friday|saturday)(?=\s|$)/i);
+  if (dm) {
+    const w = dm[2].toLowerCase(), t = todayStr();
+    due = w === 'today' ? t : w === 'tomorrow' ? addDays(t, 1)
+      : addDays(t, (WEEKDAYS.indexOf(w) - new Date().getDay() + 7) % 7);
+    title = title.replace(dm[0], ' ');
+  }
+  title = title.replace(/\s+/g, ' ').trim() || text;
+  return { title, repeat, due, time };
+}
+
+const REMINDERS = [['', 'No reminder'], ['0', 'At the time'], ['5', '5 min before'], ['15', '15 min before'],
+  ['30', '30 min before'], ['60', '1 hour before'], ['1440', '1 day before']];
+const DEFAULT_REMIND = 15;
+
 const words = (s) => { const n = (String(s).match(/\S+/g) || []).length; return n ? `${n} word${n === 1 ? '' : 's'}` : ''; };
 const PROMPTS = ['Start anywhere.', 'What’s on your mind?', 'What are you noticing today?', 'What is taking up space in your head?',
   'What felt good today?', 'What are you curious about right now?', 'Write it out. Only you will read this.'];
@@ -110,7 +134,7 @@ function taskRow(t, { showProject = true } = {}) {
   return `<li class="task ${t.done ? 'done' : ''}">
     <button class="check" data-action="toggle" data-id="${t.id}" aria-label="Complete">${icon('check')}</button>
     <input class="task-title" value="${esc(t.title)}" data-bind="tasks:${t.id}:title" aria-label="Task">
-    <span class="task-meta">${projChip(p)}${d ? `<span class="chip ${d.cls}">${d.label}</span>` : ''}${t.repeat && !t.done ? `<span class="chip" title="Repeats ${repeatLabel(t.repeat)}">${icon('repeat')}${t.repeat === 1 ? 'daily' : t.repeat === 7 ? 'weekly' : t.repeat + 'd'}</span>` : ''}${t.notes ? `<span class="chip" title="Has notes">${icon('pen')}</span>` : ''}</span>
+    <span class="task-meta">${projChip(p)}${d ? `<span class="chip ${d.cls}">${d.label}${t.time ? ` · ${t.time}` : ''}${t.time && t.remind != null ? icon('bell') : ''}</span>` : ''}${t.repeat && !t.done ? `<span class="chip" title="Repeats ${repeatLabel(t.repeat)}">${icon('repeat')}${t.repeat === 1 ? 'daily' : t.repeat === 7 ? 'weekly' : t.repeat + 'd'}</span>` : ''}${t.notes ? `<span class="chip" title="Has notes">${icon('pen')}</span>` : ''}</span>
     <button class="icon-btn more" data-action="task-menu" data-id="${t.id}" aria-label="Details">${icon('more')}</button>
   </li>`;
 }
@@ -139,7 +163,7 @@ function noteCard(n) {
   </a>`;
 }
 
-const sortOpen = (a, b) => (a.due || '9999').localeCompare(b.due || '9999') || a.created - b.created;
+const sortOpen = (a, b) => (a.due || '9999').localeCompare(b.due || '9999') || (a.time || '99').localeCompare(b.time || '99') || a.created - b.created;
 const openTasks = () => store.all('tasks').filter((t) => !t.done);
 
 // ── Views ────────────────────────────────────────────────────
@@ -409,6 +433,10 @@ function openTask(id) {
       <label>Project<select data-bind="tasks:${id}:projectId"><option value="">— None</option>${store.all('projects').map((p) => `<option value="${p.id}" ${t.projectId === p.id ? 'selected' : ''}>${esc(p.emoji)} ${esc(p.name)}</option>`).join('')}</select></label>
       <label>Due<input type="date" value="${t.due || ''}" data-bind="tasks:${id}:due"></label>
     </div>
+    <div class="row">
+      <label>Time<input type="time" value="${t.time || ''}" data-bind="tasks:${id}:time"></label>
+      <label>Reminder<select data-bind="tasks:${id}:remind">${REMINDERS.map(([v, l]) => `<option value="${v}" ${String(t.remind ?? '') === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+    </div>
     <label>Repeat
       <span class="repeat-input">every <input type="number" min="1" max="365" inputmode="numeric" value="${t.repeat || ''}" placeholder="–" data-bind="tasks:${id}:repeat"> days</span>
       <span class="hint">Leave empty for a one-off. When you tick it off, the next one appears that many days later.</span>
@@ -516,6 +544,13 @@ document.addEventListener('input', (e) => {
   const [coll, id, field] = b.split(':');
   let changes = { [field]: el.value };
   if (field === 'tags') changes.tags = el.value.split(',').map((s) => s.trim()).filter(Boolean);
+  if (field === 'time') {
+    const rec = store.get(coll, id);
+    const form = el.closest('form');
+    changes.time = el.value || null;
+    if (changes.time && !rec?.due) { changes.due = todayStr(); const d = form?.querySelector('input[type=date]'); if (d) d.value = changes.due; }
+    if (changes.time && rec?.remind === undefined) { changes.remind = DEFAULT_REMIND; const r = form?.querySelector('select[data-bind$=":remind"]'); if (r) r.value = String(DEFAULT_REMIND); }
+  }
   if (field === 'repeat') {
     const n = parseInt(el.value, 10);
     changes.repeat = n > 0 ? Math.min(n, 365) : null;
@@ -534,7 +569,8 @@ document.addEventListener('change', (e) => {
   const el = e.target, b = el.dataset.bind;
   if (!b || LIVE(el)) return;
   const [coll, id, field] = b.split(':');
-  store.patch(coll, id, { [field]: el.value || null });
+  const value = field === 'remind' ? (el.value === '' ? null : Number(el.value)) : el.value || null;
+  store.patch(coll, id, { [field]: value });
 });
 
 document.addEventListener('keydown', (e) => {
@@ -556,9 +592,12 @@ document.addEventListener('submit', (e) => {
   if (!text) return;
   const { kind, project, due } = f.dataset;
   if (kind === 'task') {
-    const { title, repeat } = parseRepeat(text);
-    store.add('tasks', { title, done: false, projectId: project || null, due: due || (repeat ? todayStr() : null), notes: '', repeat });
-    if (repeat) toast(`Repeats ${repeatLabel(repeat)}`);
+    const p = parseTask(text);
+    const when = p.due || due || (p.repeat || p.time ? todayStr() : null);
+    store.add('tasks', { title: p.title, done: false, projectId: project || null, due: when, time: p.time, remind: p.time ? DEFAULT_REMIND : null, notes: '', repeat: p.repeat });
+    const bits = [p.time && `${dueInfo(when).label} at ${p.time}, reminder 15 min before`, p.repeat && `repeats ${repeatLabel(p.repeat)}`].filter(Boolean);
+    if (bits.length) toast(bits.join(' · ').replace(/^./, (c) => c.toUpperCase()));
+    else if (p.due && p.due !== due) toast(`Planned for ${dueInfo(p.due).label}`);
     ui.focus = '[data-capture] input';
     render();
   } else {
@@ -698,6 +737,7 @@ render();
 sync.on(onSyncChange);
 onSyncChange();
 sync.init();
+initNotifications();
 
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
   navigator.serviceWorker.register('sw.js').catch(() => {});

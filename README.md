@@ -38,7 +38,30 @@ Search engines and crawlers are kept out three ways: an `X-Robots-Tag: noindex` 
 
 ## On your iPhone
 
-Open https://logbook.puzzel.org in Safari → *Share* → *Add to Home Screen*. Open it from the Home Screen and sign in once under *Settings*.
+The iOS app ("Puzzel Logbook" in App Store Connect, "Logbook" on the Home Screen) wraps the same files with [Capacitor](https://capacitorjs.com) and is installed through TestFlight. It adds reminders for timed to-dos: give a task a time ("Dentist tomorrow at 14:30") and the phone notifies you 15 minutes before (change it per task).
+
+Reminders are scheduled on the phone itself from your synced tasks, so an appointment you add on the laptop gets its reminder once the phone app has opened and synced.
+
+Ship a new build:
+
+```bash
+npm install
+npm run vendor          # only when supabase-js / Capacitor change
+npm run ios:sync        # copy the web files into the iOS project
+npm run ios:open        # or build from the command line:
+```
+
+```bash
+cd ios/App
+# bump CURRENT_PROJECT_VERSION (build number) first
+xcodebuild -project App.xcodeproj -scheme App -configuration Release \
+  -destination 'generic/platform=iOS' -archivePath build/Logbook.xcarchive \
+  -allowProvisioningUpdates archive
+xcodebuild -exportArchive -archivePath build/Logbook.xcarchive \
+  -exportOptionsPlist ExportOptions.plist -exportPath build/export -allowProvisioningUpdates
+```
+
+Without the app you can still open https://logbook.puzzel.org in Safari → *Share* → *Add to Home Screen* (no reminders there).
 
 ## How sync works
 

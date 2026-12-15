@@ -46,7 +46,7 @@ svg.i { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-widt
 .app { display: grid; grid-template-columns: 240px minmax(0, 1fr); min-height: 100vh; }
 .sidebar {
   position: sticky; top: 0; height: 100vh; display: flex; flex-direction: column; gap: 18px;
-  padding: 26px 16px 18px; border-right: 1px solid var(--line); overflow-y: auto;
+  padding: calc(26px + env(safe-area-inset-top)) 16px calc(18px + env(safe-area-inset-bottom)); border-right: 1px solid var(--line); overflow-y: auto;
 }
 main { padding: 56px 48px 120px; max-width: 820px; width: 100%; margin: 0 auto; animation: fade .25s ease; }
 @keyframes fade { from { opacity: 0; transform: translateY(4px); } }
@@ -327,3 +327,9 @@ body.typing .write-bar:hover { opacity: 1; }
 .stack-form input:focus { border-color: var(--accent); }
 .stack-form .btn { align-self: flex-start; }
 .notice { background: var(--accent-soft); color: var(--ink); padding: 10px 12px; border-radius: 10px; font-size: 14px; }
+
+/* iOS zooms into any field with text under 16px — keep fields at 16px on phones. */
+@media (max-width: 760px) {
+  .capture input, .task-title, .sheet textarea, .sheet select, .sheet input[type=date], .sheet input[type=time],
+  .repeat-input input, .inline-form input, .stack-form input, .prop input, .prop select { font-size: 16px; }
+}

@@ -1,0 +1,26 @@
+{
+  "name": "logbook",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "description": "A calm personal log book (web + iOS via Capacitor)",
+  "scripts": {
+    "serve": "python3 -m http.server 5173",
+    "vendor": "esbuild scripts/deps-entry.js --bundle --format=esm --platform=browser --minify --legal-comments=none --outfile=vendor/deps.js",
+    "ios:web": "node scripts/build-www.mjs",
+    "ios:sync": "npm run ios:web && npx cap sync ios",
+    "ios:icons": "node scripts/make-icons.mjs",
+    "ios:open": "npx cap open ios"
+  },
+  "dependencies": {
+    "@capacitor/core": "^9.2.0",
+    "@capacitor/ios": "^9.2.0",
+    "@capacitor/local-notifications": "^9.0.0",
+    "@supabase/supabase-js": "^2.120.0"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^9.2.0",
+    "esbuild": "^0.28.2",
+    "sharp": "^0.35.6"
+  }
+}

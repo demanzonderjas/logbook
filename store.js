@@ -181,7 +181,7 @@ class Store {
       let nextId = null;
       if (t.repeat > 0) {
         const next = this.add('tasks', {
-          title: t.title, done: false, projectId: t.projectId, notes: t.notes, repeat: t.repeat,
+          title: t.title, done: false, projectId: t.projectId, notes: t.notes, repeat: t.repeat, time: t.time || null, remind: t.remind ?? null,
           due: addDays(todayStr(), t.repeat),
         }, true);
         nextId = next.id;

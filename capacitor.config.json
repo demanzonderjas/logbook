@@ -1,0 +1,10 @@
+{
+  "appId": "org.puzzel.logbook",
+  "appName": "Logbook",
+  "webDir": "www",
+  "backgroundColor": "#f5f2ea",
+  "ios": {
+    "contentInset": "never",
+    "backgroundColor": "#f5f2ea"
+  }
+}

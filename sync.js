@@ -41,7 +41,7 @@ export const sync = {
   async init() {
     if (!this.configured) return;
     try {
-      const { createClient } = await import('https://esm.sh/@supabase/supabase-js@2');
+      const { createClient } = await import('./vendor/deps.js');
       client = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
         auth: { flowType: 'pkce', persistSession: true, autoRefreshToken: true, detectSessionInUrl: true },
       });
