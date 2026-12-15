@@ -712,7 +712,7 @@ sIn.addEventListener('input', () => {
     const when = t.doneAt ? ' ' + fmt(tsDay(t.doneAt), { day: 'numeric', month: 'short' }) : '';
     r.push(['#', t.done ? 'check' : 'tasks', t.title, (t.done ? 'Done' + when : isScheduled(t) ? 'Scheduled' : 'Task') + where, t.id]);
   });
-  Object.entries(store.data.days).forEach(([d, v]) => hit(v.body) && r.push([d === todayStr() ? '#/today' : `#/day/${d}`, 'journal', fmt(d, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' }), plain(v.body, 40)]));
+  Object.entries(store.data.days).forEach(([d, v]) => hit(v.body) && r.push([`#/write/${d}`, 'journal', fmt(d, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' }), plain(v.body, 40)]));
   sRes.innerHTML = r.slice(0, 30).map(([h, i, t, s, task], k) => `<li><a href="${h}" class="${k ? '' : 'sel'}"${task ? ` data-task="${task}"` : ''}>${icon(i)}<span class="t">${esc(t)}</span><small>${esc(s)}</small></a></li>`).join('')
     || '<li class="empty" style="padding:10px 12px">Nothing found</li>';
 });
