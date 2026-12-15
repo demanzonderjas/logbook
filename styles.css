@@ -77,7 +77,9 @@ main { padding: 56px 48px 120px; max-width: 820px; width: 100%; margin: 0 auto; 
 .dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: var(--c); flex: none; }
 .side-project .dot { width: 8px; height: 8px; margin: 0 5px; }
 .project-card h3 { display: flex; align-items: center; gap: 9px; }
-.page-head .row > .dot { width: 14px; height: 14px; }
+.page-head .row > .dot { width: 14px; height: 14px; margin-top: 4px; }
+.page-head .row:has(> .dot) { flex-wrap: nowrap; }
+.page-head .row > .dot + .h1-input { flex: 1; min-width: 0; }
 .filters .dot, [data-action="filter"] .dot { width: 7px; height: 7px; margin-right: 6px; vertical-align: 1px; }
 .side-foot { margin-top: auto; display: flex; gap: 4px; padding: 0 4px; }
 
