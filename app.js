@@ -251,6 +251,16 @@ const byWhen = (open, t) => [
 const groupList = (groups, o) => groups.filter((g) => g[1].length).map(([l, ts, c]) => `<div class="group-label ${c || ''}">${l}</div>${taskList(ts, o)}`).join('');
 
 // ── Views ────────────────────────────────────────────────────
+/** The day's journal entry as a compact card; the writing space is one tap away. */
+function dayLogCard(date, isToday) {
+  const body = store.day(date).body;
+  const text = plain(body, 400);
+  return `<a class="card daylog-card" href="#/write/${date}">
+    ${text ? `<p>${esc(text)}</p>` : `<p class="daylog-prompt">${esc(isToday ? promptFor(date) : 'Nothing written for this day.')}</p>`}
+    <small>${text ? words(body) : ''}<span class="spacer"></span><span class="with-icon">${icon('pen')} ${text ? 'Continue writing' : 'Start writing'}</span></small>
+  </a>`;
+}
+
 function dayView(date) {
   const t = todayStr();
   const isToday = date === t;
@@ -274,11 +284,11 @@ function dayView(date) {
     <section>
       <h2>${isToday ? 'Focus' : 'Planned'}</h2>
       ${focus.length ? taskList(focus) : `<p class="empty">${isToday ? 'Nothing due. A spacious day.' : 'Nothing planned.'}</p>`}
-      ${done.length ? `<div class="group-label">Done</div>${taskList(done)}` : ''}
+      ${done.length ? `<div class="group-label"><button class="link-btn" data-action="show-done">${ui.showDone ? 'Hide' : 'Show'} ${done.length} completed</button></div>${ui.showDone ? taskList(done) : ''}` : ''}
     </section>
     <section class="daylog">
-      <h2>Day log <span class="spacer"></span><a class="link-btn with-icon" href="#/write/${date}">${icon('expand')} Writing space</a></h2>
-      <textarea class="write" data-day="${date}" placeholder="${isToday ? promptFor(date) : 'Nothing written for this day.'}">${esc(store.day(date).body)}</textarea>
+      <h2>Day log</h2>
+      ${dayLogCard(date, isToday)}
     </section>
     ${touched.length ? `<section><h2>Notes from this day</h2><div class="grid">${touched.slice(0, 6).map(noteCard).join('')}</div></section>` : ''}`;
 }
