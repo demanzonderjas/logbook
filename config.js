@@ -9,5 +9,5 @@
 //
 // Leave both empty to use the app without sync.
 // ─────────────────────────────────────────────────────────────
-export const SUPABASE_URL = '';
-export const SUPABASE_ANON_KEY = '';
+export const SUPABASE_URL = 'https://iykgtdzwnofcicalkdfs.supabase.co';
+export const SUPABASE_ANON_KEY = 'sb_publishable_ewhKJWf7Fq79ld-u2EvRDA_VDOBHZwf';
