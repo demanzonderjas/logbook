@@ -1,6 +1,6 @@
 // Network-first service worker: works offline, never serves stale code when online.
 // Only the app itself is cached — never your data requests.
-const CACHE = 'logbook-v3';
+const CACHE = 'logbook-v4';
 const SHELL = ['./', 'index.html', 'styles.css', 'app.js', 'store.js', 'sync.js', 'notify.js', 'config.js', 'vendor/deps.js', 'manifest.json', 'icon.svg'];
 
 self.addEventListener('install', (e) => {

@@ -4,3 +4,4 @@
 export { createClient } from '@supabase/supabase-js';
 export { Capacitor } from '@capacitor/core';
 export { LocalNotifications } from '@capacitor/local-notifications';
+export { PushNotifications } from '@capacitor/push-notifications';

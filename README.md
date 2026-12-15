@@ -40,7 +40,7 @@ Search engines and crawlers are kept out three ways: an `X-Robots-Tag: noindex` 
 
 The iOS app ("Logbook: Life & Work" in App Store Connect and TestFlight, "Logbook" on the Home Screen) wraps the same files with [Capacitor](https://capacitorjs.com) and is installed through TestFlight. It adds reminders for timed to-dos: give a task a time ("Dentist tomorrow at 14:30") and the phone notifies you 15 minutes before (change it per task).
 
-Reminders are scheduled on the phone itself from your synced tasks, so an appointment you add on the laptop gets its reminder once the phone app has opened and synced.
+When you're signed in, the server sends reminders as push notifications, so an appointment you add on the laptop reminds you even if the phone app hasn't been opened. Signed out (or without push), the phone schedules them itself from the tasks it knows.
 
 Ship a new build:
 
@@ -62,6 +62,19 @@ xcodebuild -exportArchive -archivePath build/Logbook.xcarchive \
 ```
 
 Without the app you can still open https://logbook.puzzel.org in Safari → *Share* → *Add to Home Screen* (no reminders there).
+
+## Reminder push (server)
+
+Every minute the database ([`supabase/push.sql`](supabase/push.sql), via `pg_cron`) looks for reminders that are due, marks them as sent so none goes out twice, and posts them to [`api/send-reminders.js`](api/send-reminders.js) on Vercel (`pg_net`), which delivers them through Apple's push service. Task times are local; each phone reports its time zone.
+
+One-time setup (already done for logbook.puzzel.org):
+
+1. Run `supabase/push.sql` in the Supabase SQL editor.
+2. Create an APNs key (Apple Developer → Keys, *Apple Push Notifications service*, Sandbox & Production) and download `AuthKey_<id>.p8`.
+3. Generate a shared secret (`openssl rand -hex 32`) and store it in the database: `select vault.create_secret('<secret>', 'logbook_push_secret');`
+4. Add to Vercel (Production): `APNS_KEY_ID`, `APNS_TEAM_ID`, `APNS_KEY_P8_BASE64` (`base64 -i AuthKey_<id>.p8`) and `REMINDER_PUSH_SECRET` (the same secret), then redeploy.
+
+Recent deliveries: `select * from net._http_response order by created desc limit 5;` and `select * from public.reminders_sent order by sent_at desc limit 5;`
 
 ## How sync works
 

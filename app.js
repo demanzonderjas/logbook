@@ -1,6 +1,6 @@
 import { store, todayStr, addDays } from './store.js';
 import { sync } from './sync.js';
-import { initNotifications } from './notify.js';
+import { initNotifications, pushActive } from './notify.js';
 
 // ── Helpers ──────────────────────────────────────────────────
 const $ = (s, r = document) => r.querySelector(s);
@@ -711,6 +711,7 @@ function settingsHTML() {
     body = `<p>Signed in as <strong>${esc(sync.user.email)}</strong></p>
       <p class="subtle">${label}${sync.lastSynced ? ` · last synced ${timeAgo(sync.lastSynced)}` : ''}</p>
       ${sync.status === 'error' ? `<p class="err">${esc(sync.error)}</p>` : ''}
+      ${pushActive() ? '<p class="hint">Reminders arrive as push notifications, also for things you add on another device.</p>' : ''}
       <div class="row"><button class="btn" data-action="sync-now">Sync now</button><button class="btn" data-action="sign-out">Sign out</button></div>`;
   } else {
     const up = ui.signin.mode === 'signup';

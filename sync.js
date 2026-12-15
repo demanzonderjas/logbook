@@ -132,8 +132,31 @@ export const sync = {
     if (error) throw error;
   },
 
-  async signOut() { await client.auth.signOut(); },
+  async signOut() {
+    // Stop server reminders for this phone first (needs the session).
+    const token = localStorage.getItem(DEVICE_KEY);
+    if (token) {
+      try { await client.rpc('unregister_device', { p_token: token }); } catch { /* offline: the server forgets it later */ }
+      localStorage.removeItem(DEVICE_KEY);
+    }
+    await client.auth.signOut();
+  },
+
+  /**
+   * iOS app: tell the server where to push this account's reminders.
+   * Returns true when the server sends them, so the phone can stop scheduling its own.
+   */
+  async registerDevice(token) {
+    if (!client || !this.user) return false;
+    const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+    const { data, error } = await client.rpc('register_device', { p_token: token, p_tz: tz });
+    if (error) throw error;
+    localStorage.setItem(DEVICE_KEY, token);
+    return data === true;
+  },
 };
+
+const DEVICE_KEY = 'logbook:push-token';
 
 async function fetchSince(since) {
   const rows = [];

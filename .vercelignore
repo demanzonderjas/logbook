@@ -1,10 +1,11 @@
-# The website is plain static files: keep the iOS app and its tooling out of Vercel,
-# so Vercel never installs packages or runs a build.
+# The website is static files plus one dependency-free function (api/).
+# Keep the iOS app and its tooling out of Vercel, so it never installs
+# packages or runs a build.
 ios
 www
 scripts
 node_modules
-package.json
-package-lock.json
+/package.json
+/package-lock.json
 capacitor.config.json
 supabase
