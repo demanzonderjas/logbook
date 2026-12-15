@@ -24,6 +24,7 @@ const ICONS = {
   notes: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h4"/>',
   journal: '<path d="M2 5h6a4 4 0 0 1 4 4v11a3 3 0 0 0-3-3H2zM22 5h-6a4 4 0 0 0-4 4v11a3 3 0 0 1 3-3h7z"/>',
   book: '<path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20V3H6.5A2.5 2.5 0 0 0 4 5.5z"/><path d="M4 19.5A2.5 2.5 0 0 0 6.5 22H20v-5"/>',
+  recipe: '<path d="M6 13.5h12V20a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 6 20z"/><path d="M6 13.5A4 4 0 0 1 7.2 5.7a5 5 0 0 1 9.6 0A4 4 0 0 1 18 13.5"/><path d="M6 17.5h12"/>',
   idea: '<path d="M9 18h6M10 21.5h4M12 2.5a6.5 6.5 0 0 0-3.8 11.8c.5.4.8 1 .8 1.7h6c0-.7.3-1.3.8-1.7A6.5 6.5 0 0 0 12 2.5z"/>',
   search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
@@ -44,7 +45,74 @@ const ICONS = {
 };
 const icon = (n) => `<svg class="i" viewBox="0 0 24 24">${ICONS[n] || ''}</svg>`;
 
-const KINDS = { note: { label: 'Note', icon: 'notes' }, idea: { label: 'Idea', icon: 'idea' }, book: { label: 'Book', icon: 'book' } };
+const KINDS = {
+  note: { label: 'Note', plural: 'Notes', icon: 'notes' }, idea: { label: 'Idea', plural: 'Ideas', icon: 'idea' },
+  book: { label: 'Book', plural: 'Books', icon: 'book' }, recipe: { label: 'Recipe', plural: 'Recipes', icon: 'recipe' },
+};
+const RECIPE_TEMPLATE = '## Ingredients\n- [ ] \n\n## Method\n1. ';
+/** Turn a pasted recipe (from Claude, a site, a message) into { title, body, serves, cookTime, source }. */
+function parseRecipe(text) {
+  const clean = (s) => s.replace(/^#+\s*/, '').replace(/\*\*/g, '').replace(/[:：]\s*$/, '').trim();
+  const raw = String(text).replace(/\r/g, '');
+  const source = (raw.match(/https?:\/\/\S+/) || [])[0] || '';
+  // Drop the link itself and leftovers from copying a recipe card (timers like 05:00, buttons, a lone ")").
+  const JUNK = /^\s*(\d{1,2}:\d{2}|\)|start cooking|servings?|results from the web|content is user-generated.*|copy|print)\s*$/i;
+  let lines = raw.split('\n').map((l) => l.replace(source, '').replace(/\s+$/, ''));
+  const all = lines.join('\n').replace(/\*\*/g, '');
+  const serves = (all.match(/\b(?:serves|servings|yield|makes|voor|porties)\s*[:：]?\s*(\d+(?:\s*[-–]\s*\d+)?)/i)
+    || all.match(/\b(\d+(?:\s*[-–]\s*\d+)?)\s*(?:servings|people|persons|porties|personen)\b/i) || [])[1] || '';
+  const cookTime = ((all.match(/\b(?:total time|total|time|cook time|cooking time|ready in|bereidingstijd|tijd)\s*[:：]?\s*(\d[^\n|·,;]*?(?:min(?:utes|uten)?|hours?|hrs?|uur))/i)
+    || all.match(/\b(\d+\s*(?:[-–]\s*\d+\s*)?(?:min(?:utes|uten)?|hours?|uur))\b/i) || [])[1] || '').trim();
+  // A step timer split over lines: "(5 minutes" … ")" → "(5 minutes)"
+  lines = lines.join('\n').replace(/\(([^()\n]*?)\s*\n(?:\s*\n)*\s*\d{1,2}:\d{2}\s*\n\s*\)/g, '($1)').split('\n').filter((l) => !JUNK.test(l));
+  while (lines.length && !lines[0].trim()) lines.shift();
+  if (serves) { const i = lines.findIndex((l) => l.trim() === serves); if (i > -1 && i < 8) lines.splice(i, 1); } // card's lone servings number
+  const title = clean(lines.shift() || '');
+  // A short line that only carries servings/time is in the fields now; leave it out of the body.
+  const metaOnly = (l) => l.length < 90 && (serves || cookTime) && /\b(serves|servings|yield|porties|total|time|tijd|prep|cook)\b/i.test(l) && !/^\s*([-*•]|\d+[.)])\s/.test(l);
+  const HEAD = /^(?:#+\s*)?\**\s*(ingredients?|ingrediënten|benodigdheden|method|instructions?|directions?|steps|stappen|preparation|bereiding|bereidingswijze|werkwijze|notes?|notities|tips?|to serve|serving)\b.*$/i;
+  let section = '';
+  const out = [];
+  for (let i = 0; i < lines.length; i++) {
+    const l = lines[i], t = l.trim();
+    if (metaOnly(l)) continue;
+    const h = t.match(HEAD);
+    if ((h && t.length < 40) || /^#+\s/.test(t)) {
+      section = h && /^(ingredi|benodigd)/i.test(h[1]) ? 'ingredients' : h && /^(method|instruction|direction|step|stappen|prep|bereiding|werkwijze)/i.test(h[1]) ? 'steps' : '';
+      out.push('', `## ${clean(t)}`); continue;
+    }
+    if (!t) { out.push(''); continue; }
+    const item = l.match(/^\s*(?:[-*•·]|–)\s+(?!\[[ x]\])(.*)/i);
+    if (section === 'ingredients') { out.push(`- [ ] ${item ? item[1] : t}`); continue; }
+    if (item) { out.push(`- ${item[1]}`); continue; }
+    // Card layout puts the step number on its own line: "1" / "Fruit de groenten: …"
+    if (section === 'steps' && /^\d{1,2}$/.test(t)) {
+      let j = i + 1; while (j < lines.length && !lines[j].trim()) j++;
+      if (j < lines.length) { out.push(`${t}. ${lines[j].trim()}`); i = j; continue; }
+    }
+    out.push(l);
+  }
+  const body = out.join('\n').replace(/\n{3,}/g, '\n\n').trim();
+  return { title, body, serves, cookTime, source };
+}
+function addRecipe(text, projectId = null) {
+  const r = parseRecipe(text);
+  const n = store.add('notes', { kind: 'recipe', title: r.title, body: r.body, serves: r.serves, cookTime: r.cookTime, source: r.source, projectId, tags: [] });
+  if (!r.title) ui.focus = '.h1-input';
+  location.hash = `#/note/${n.id}`;
+}
+function openRecipePaste() {
+  taskDlg.innerHTML = `<form class="sheet" data-recipe-paste>
+    <h3 class="sheet-title" style="margin:0">Paste a recipe</h3>
+    <textarea name="text" style="min-height:240px" placeholder="Paste the recipe text (Claude's Copy button works), a link, or both. The first line becomes the name; ingredients turn into a checklist."></textarea>
+    <div class="sheet-actions"><button type="button" class="btn" data-action="close-sheet">Cancel</button><button class="btn primary">Add recipe</button></div>
+  </form>`;
+  taskDlg.showModal();
+  $('textarea', taskDlg).focus();
+}
+
+/** "Serves 4 · 45 min" */
+const recipeMeta = (n) => [n.serves && `Serves ${n.serves}`, n.cookTime].filter(Boolean).join(' · ');
 const BOOK_STATUS = { want: 'Want to read', reading: 'Reading', finished: 'Finished', paused: 'Set aside' };
 
 // Tiny, safe markdown (input is escaped first)
@@ -143,7 +211,7 @@ const taskList = (ts, o) => ts.length ? `<ul class="tasks">${ts.map((t) => taskR
 
 function capture({ project = '', due = '', kinds = ['task', 'note'], placeholder } = {}) {
   const k = kinds.includes(ui.capture) ? ui.capture : kinds[0];
-  const ph = placeholder || (k === 'task' ? 'Add a task…' : k === 'book' ? 'Book title…' : 'New note title…');
+  const ph = placeholder || (k === 'task' ? 'Add a task…' : k === 'book' ? 'Book title…' : k === 'recipe' ? 'Recipe name…' : 'New note title…');
   return `<form class="capture" data-capture data-project="${project}" data-due="${due}" data-kind="${k}">
     ${icon('plus')}
     <input name="text" placeholder="${ph}" autocomplete="off" enterkeyhint="done">
@@ -155,7 +223,8 @@ function noteCard(n) {
   const k = KINDS[n.kind] || KINDS.note;
   const p = n.projectId && store.get('projects', n.projectId);
   const book = n.kind === 'book'
-    ? `<div class="subtle" style="font-size:14px">${esc(n.author || 'Unknown author')}${n.rating ? ` · <span class="stars">${'★'.repeat(n.rating)}</span>` : ''}</div>` : '';
+    ? `<div class="subtle" style="font-size:14px">${esc(n.author || 'Unknown author')}${n.rating ? ` · <span class="stars">${'★'.repeat(n.rating)}</span>` : ''}</div>`
+    : n.kind === 'recipe' && recipeMeta(n) ? `<div class="subtle" style="font-size:14px">${esc(recipeMeta(n))}</div>` : '';
   return `<a class="card" href="#/note/${n.id}">
     <div class="kind">${icon(k.icon)} ${n.kind === 'book' ? BOOK_STATUS[n.bookStatus] || 'Book' : k.label}${p ? ` · ${esc(p.name)}` : ''}</div>
     <h3>${esc(n.title) || '<span class="subtle">Untitled</span>'}</h3>${book}
@@ -166,9 +235,11 @@ function noteCard(n) {
 
 const sortOpen = (a, b) => (a.due || '9999').localeCompare(b.due || '9999') || (a.time || '99').localeCompare(b.time || '99') || a.created - b.created;
 const openTasks = () => store.all('tasks').filter((t) => !t.done);
-/** Appointments (anything with a time) and routines that skip days live under Scheduled.
- *  Daily ones are always for today, so they stay with the regular tasks. */
-const isScheduled = (t) => (t.repeat ? t.repeat > 1 : !!t.time);
+/** Appointments (anything with a time), routines that skip days and anything planned
+ *  for a later day live under Scheduled. Tasks keeps what's undated or due by today. */
+const isScheduled = (t) => (t.repeat ? t.repeat > 1 : !!t.time) || (!t.done && !!t.due && t.due > todayStr());
+/** Open, untimed, non-repeating tasks planned for a later day. */
+const isPlanned = (t) => !t.repeat && !t.time;
 /** Open tasks bucketed by when they're due. */
 const byWhen = (open, t) => [
   ['Overdue', open.filter((x) => x.due && x.due < t), 'warn'],
@@ -229,7 +300,7 @@ function tasksView() {
     </div>
     <section>
       ${open.length ? groupList(byWhen(open, t), { showProject: f === 'all' }) : '<p class="empty">All clear.</p>'}
-      ${scheduled ? `<p class="subtle" style="font-size:14px;margin-top:14px"><a class="link-btn with-icon" href="#/scheduled">${icon('calendar')} ${scheduled} repeating or timed in Scheduled</a></p>` : ''}
+      ${scheduled ? `<p class="subtle" style="font-size:14px;margin-top:14px"><a class="link-btn with-icon" href="#/scheduled">${icon('calendar')} ${scheduled} upcoming, timed or repeating in Scheduled</a></p>` : ''}
     </section>
     ${done.length ? `<section><h2>Completed <span class="spacer"></span><button class="link-btn" data-action="show-done">${ui.showDone ? 'Hide' : `Show ${done.length}`}</button></h2>
       ${ui.showDone ? taskList(done.slice(0, 50), { showProject: f === 'all' }) : ''}</section>` : ''}`;
@@ -238,10 +309,15 @@ function tasksView() {
 function scheduledView() {
   const t = todayStr();
   const open = openTasks().filter(isScheduled).sort(sortOpen);
-  const appts = open.filter((x) => !x.repeat);
+  const planned = open.filter(isPlanned);
+  const appts = open.filter((x) => !x.repeat && x.time);
   const routines = open.filter((x) => x.repeat).sort((a, b) => a.repeat - b.repeat || sortOpen(a, b));
-  return `<header class="page-head"><p class="eyebrow">${appts.length} appointment${appts.length === 1 ? '' : 's'} · ${routines.length} repeating</p><h1>Scheduled</h1></header>
+  return `<header class="page-head"><p class="eyebrow">${appts.length} appointment${appts.length === 1 ? '' : 's'} · ${planned.length ? `${planned.length} planned · ` : ''}${routines.length} repeating</p><h1>Scheduled</h1></header>
     ${capture({ kinds: ['task'], placeholder: 'Dentist tomorrow at 14:30…' })}
+    ${planned.length ? `<section>
+      <h2>Planned</h2>
+      ${groupList(byWhen(planned, t))}
+    </section>` : ''}
     <section>
       <h2>Appointments</h2>
       ${appts.length ? groupList(byWhen(appts, t)) : '<p class="empty">Nothing booked. Add a time to plan one.</p>'}
@@ -285,7 +361,7 @@ function projectView(id) {
   // Only what's due today (or overdue) by default; the rest waits behind a toggle.
   const later = sched.filter((t) => t.due && t.due > todayStr());
   const shown = ui.showLater ? sched : sched.filter((t) => !later.includes(t));
-  const appts = shown.filter((t) => !t.repeat), routines = shown.filter((t) => t.repeat);
+  const planned = shown.filter(isPlanned), appts = shown.filter((t) => !t.repeat && t.time), routines = shown.filter((t) => t.repeat);
   const notes = store.all('notes').filter((n) => n.projectId === id).sort((a, b) => b.updated - a.updated);
   return `<a class="back" href="#/projects">${icon('left')} Projects</a>
     <header class="page-head" style="margin-bottom:0">
@@ -304,7 +380,7 @@ function projectView(id) {
       ${done.length ? `<div class="group-label"><button class="link-btn" data-action="show-done">${ui.showDone ? 'Hide' : 'Show'} ${done.length} completed</button></div>${ui.showDone ? taskList(done, { showProject: false }) : ''}` : ''}
     </section>
     ${sched.length ? `<section><h2>Scheduled</h2>
-      ${shown.length ? groupList([['Appointments', appts], ['Repeating', routines]], { showProject: false }) : '<p class="empty">Nothing scheduled for today.</p>'}
+      ${shown.length ? groupList([['Planned', planned], ['Appointments', appts], ['Repeating', routines]], { showProject: false }) : '<p class="empty">Nothing scheduled for today.</p>'}
       ${later.length ? `<div class="group-label"><button class="link-btn" data-action="show-later">${ui.showLater ? 'Hide' : 'Show'} ${later.length} upcoming</button></div>` : ''}
     </section>` : ''}
     <section><h2>Notes <span class="spacer"></span><button class="link-btn" data-action="new-note" data-id="note:${id}">+ New note</button></h2>
@@ -324,12 +400,14 @@ function notesView(kind) {
       ? `<section><h2>${BOOK_STATUS[s]}</h2><div class="grid">${by(s).map(noteCard).join('')}</div></section>` : '').join('')
       || '<p class="empty">No books yet. Add the one on your nightstand.</p>';
   } else {
-    body = list.length ? `<div class="grid">${list.map(noteCard).join('')}</div>` : '<p class="empty">Nothing here yet.</p>';
+    body = list.length ? `<div class="grid">${list.map(noteCard).join('')}</div>`
+      : `<p class="empty">${kind === 'recipe' ? 'No recipes yet. Add the one you cook most.' : 'Nothing here yet.'}</p>`;
   }
-  const kinds = kind ? [kind] : ['note', 'idea', 'book'];
+  const kinds = kind ? [kind] : ['note', 'idea', 'book', 'recipe'];
   return `<header class="page-head"><p class="eyebrow">${all.length} notes</p><h1>Notes</h1></header>
     ${capture({ kinds })}
-    <div class="tabs">${tab('', 'All')}${tab('note', 'Notes')}${tab('idea', 'Ideas')}${tab('book', 'Books')}</div>
+    <div class="tabs">${tab('', 'All')}${Object.entries(KINDS).map(([k, v]) => tab(k, v.plural)).join('')}
+      ${!kind || kind === 'recipe' ? `<button class="link-btn with-icon" data-action="paste-recipe" style="margin-left:auto">${icon('recipe')} Paste a recipe</button>` : ''}</div>
     ${body}`;
 }
 
@@ -337,20 +415,24 @@ function noteView(id) {
   const n = store.get('notes', id);
   if (!n) return notFound();
   const projects = store.all('projects');
-  const isBook = n.kind === 'book';
-  return `<a class="back" href="#/notes${n.kind !== 'note' ? '/' + n.kind : ''}">${icon('left')} ${isBook ? 'Books' : 'Notes'}</a>
+  const isBook = n.kind === 'book', isRecipe = n.kind === 'recipe';
+  return `<a class="back" href="#/notes${n.kind !== 'note' ? '/' + n.kind : ''}">${icon('left')} ${(KINDS[n.kind] || KINDS.note).plural}</a>
     <header class="page-head" style="margin-bottom:0">
-      <input class="h1-input" value="${esc(n.title)}" data-bind="notes:${id}:title" placeholder="${isBook ? 'Book title' : 'Untitled'}">
+      <input class="h1-input" value="${esc(n.title)}" data-bind="notes:${id}:title" placeholder="${isBook ? 'Book title' : isRecipe ? 'Recipe name' : 'Untitled'}">
       ${isBook ? `<input class="lede-input" value="${esc(n.author)}" data-bind="notes:${id}:author" placeholder="by…">` : ''}
+      ${isRecipe ? `<input class="lede-input" value="${esc(n.source || '')}" data-bind="notes:${id}:source" placeholder="From… (a person, book or link)">` : ''}
+      ${isRecipe && /^https?:\/\//.test(n.source || '') ? `<a class="btn source-link" href="${esc(n.source)}" target="_blank" rel="noopener">${icon('expand')} ${/claude\.ai/.test(n.source) ? 'Open in Claude' : 'Open original'}</a>` : ''}
     </header>
     <div class="props">
       <label class="prop">Type <select data-bind="notes:${id}:kind">${Object.entries(KINDS).map(([k, v]) => `<option value="${k}" ${n.kind === k ? 'selected' : ''}>${v.label}</option>`).join('')}</select></label>
       ${isBook ? `<label class="prop">Status <select data-bind="notes:${id}:bookStatus">${Object.entries(BOOK_STATUS).map(([k, v]) => `<option value="${k}" ${(n.bookStatus || 'want') === k ? 'selected' : ''}>${v}</option>`).join('')}</select></label>
         <span class="prop">Rating <span class="rate">${[1, 2, 3, 4, 5].map((r) => `<button class="${r <= (n.rating || 0) ? 'on' : ''}" data-action="rate" data-id="${id}:${r}">★</button>`).join('')}</span></span>` : ''}
+      ${isRecipe ? `<label class="prop">Serves <input type="text" inputmode="numeric" class="short" value="${esc(n.serves || '')}" data-bind="notes:${id}:serves" placeholder="4"></label>
+        <label class="prop">Time <input type="text" class="short" value="${esc(n.cookTime || '')}" data-bind="notes:${id}:cookTime" placeholder="45 min"></label>` : ''}
       <label class="prop">Project <select data-bind="notes:${id}:projectId"><option value="">—</option>${projects.map((p) => `<option value="${p.id}" ${n.projectId === p.id ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select></label>
       <label class="prop">Tags <input type="text" value="${esc((n.tags || []).join(', '))}" data-bind="notes:${id}:tags" placeholder="comma, separated"></label>
     </div>
-    <div class="prose" data-edit="notes:${id}:body" data-placeholder="${isBook ? 'Thoughts, quotes, what stayed with you…' : 'Start writing…'}">${md(n.body)}</div>
+    <div class="prose" data-edit="notes:${id}:body" data-placeholder="${isBook ? 'Thoughts, quotes, what stayed with you…' : isRecipe ? 'Ingredients and method…' : 'Start writing…'}">${md(n.body)}</div>
     <div class="meta-foot">Created ${fmtTs(n.created)} · edited ${fmtTs(n.updated)}<button class="btn danger" data-action="del-note" data-id="${id}">Delete</button></div>`;
 }
 
@@ -532,6 +614,9 @@ const actions = {
     ui.focus = '.h1-input';
     location.hash = `#/project/${p.id}`;
   },
+  'paste-recipe': openRecipePaste,
+  'quick-task': openQuickTask,
+  'close-sheet'() { taskDlg.close(); },
   'new-note'(arg) {
     const [kind, projectId] = arg.split(':');
     const n = store.add('notes', { kind, title: '', body: '', projectId: projectId || null, tags: [] });
@@ -648,9 +733,50 @@ document.addEventListener('keydown', (e) => {
 // Writing space: the header fades while you type and returns when you move the pointer.
 ['mousemove', 'touchstart'].forEach((ev) => document.addEventListener(ev, () => document.body.classList.remove('typing'), { passive: true }));
 
+document.addEventListener('paste', (e) => {
+  const f = e.target.closest?.('[data-capture]');
+  if (!f || f.dataset.kind !== 'recipe') return;
+  const text = e.clipboardData?.getData('text') || '';
+  if (!text.trim().includes('\n') && !/^https?:\/\/\S+$/.test(text.trim())) return;
+  e.preventDefault();
+  addRecipe(text, f.dataset.project || null);
+});
+
+/** Add a task from a line of text ("call mum tomorrow 18:00", "water plants every 3 days") and say where it went. */
+function addTask(text, { project = '', due = '', quiet = false } = {}) {
+  const p = parseTask(text);
+  const when = p.due || due || (p.repeat || p.time ? todayStr() : null);
+  store.add('tasks', { title: p.title, done: false, projectId: project || null, due: when, time: p.time, remind: p.time ? DEFAULT_REMIND : null, notes: '', repeat: p.repeat });
+  const bits = [p.time && `${dueInfo(when).label} at ${p.time}, reminder 15 min before`, p.repeat && `repeats ${repeatLabel(p.repeat)}`].filter(Boolean);
+  if (bits.length) toast(bits.join(' · ').replace(/^./, (c) => c.toUpperCase()) + (route().view === 'tasks' && isScheduled(p) ? ' — in Scheduled' : ''));
+  else if (p.due && p.due !== due) toast(`Planned for ${dueInfo(p.due).label}` + (route().view === 'tasks' && isScheduled({ due: p.due }) ? ' — in Scheduled' : ''));
+  else if (!quiet) toast(when ? `Added for ${dueInfo(when).label}` : 'Added to Tasks');
+}
+
+/** Sidebar "Add task": a quick sheet from anywhere; on a project page the task goes to that project. */
+function openQuickTask() {
+  const { view, arg } = route();
+  const here = view === 'project' ? store.get('projects', arg) : null;
+  const projects = store.all('projects').filter((p) => p.status === 'active' || p.id === here?.id);
+  taskDlg.innerHTML = `<form class="sheet quick-task" data-quick-task>
+    <input class="sheet-title" name="text" placeholder="Add a task…" autocomplete="off" enterkeyhint="done">
+    <p class="hint">Try “tomorrow”, “friday 14:00” or “every 7 days”.</p>
+    <div class="row">
+      <label>Project<select name="project"><option value="">— None</option>${projects.map((p) => `<option value="${p.id}" ${here?.id === p.id ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select></label>
+    </div>
+    <div class="sheet-actions"><button type="button" class="btn" data-action="close-sheet">Cancel</button><button class="btn primary">Add task</button></div>
+  </form>`;
+  taskDlg.showModal();
+  $('input', taskDlg).focus();
+}
+
 document.addEventListener('submit', (e) => {
   const sf = e.target.closest('[data-signin]');
   if (sf) { e.preventDefault(); handleSignin(sf); return; }
+  const qt = e.target.closest('[data-quick-task]');
+  if (qt) { e.preventDefault(); const text = qt.text.value.trim(); if (text) { addTask(text, { project: qt.project.value, quiet: !!qt.project.value && route().arg === qt.project.value }); taskDlg.close(); } return; }
+  const rp = e.target.closest('[data-recipe-paste]');
+  if (rp) { e.preventDefault(); const text = rp.text.value.trim(); if (text) { taskDlg.close(); addRecipe(text); } return; }
   const f = e.target.closest('[data-capture]');
   if (!f) return;
   e.preventDefault();
@@ -658,16 +784,12 @@ document.addEventListener('submit', (e) => {
   if (!text) return;
   const { kind, project, due } = f.dataset;
   if (kind === 'task') {
-    const p = parseTask(text);
-    const when = p.due || due || (p.repeat || p.time ? todayStr() : null);
-    store.add('tasks', { title: p.title, done: false, projectId: project || null, due: when, time: p.time, remind: p.time ? DEFAULT_REMIND : null, notes: '', repeat: p.repeat });
-    const bits = [p.time && `${dueInfo(when).label} at ${p.time}, reminder 15 min before`, p.repeat && `repeats ${repeatLabel(p.repeat)}`].filter(Boolean);
-    if (bits.length) toast(bits.join(' · ').replace(/^./, (c) => c.toUpperCase()) + (route().view === 'tasks' && isScheduled(p) ? ' — in Scheduled' : ''));
-    else if (p.due && p.due !== due) toast(`Planned for ${dueInfo(p.due).label}`);
+    addTask(text, { project, due, quiet: true });
     ui.focus = '[data-capture] input';
     render();
   } else {
-    const n = store.add('notes', { kind, title: text, body: '', projectId: project || null, tags: [], ...(kind === 'book' ? { bookStatus: 'want', author: '', rating: 0 } : {}) });
+    const n = store.add('notes', { kind, title: text, body: '', projectId: project || null, tags: [], ...(kind === 'book' ? { bookStatus: 'want', author: '', rating: 0 } : {}),
+      ...(kind === 'recipe' ? { body: RECIPE_TEMPLATE, serves: '', cookTime: '', source: '' } : {}) });
     location.hash = `#/note/${n.id}`;
   }
 });
@@ -704,7 +826,7 @@ sIn.addEventListener('input', () => {
   const hit = (...s) => s.some((x) => String(x || '').toLowerCase().includes(q));
   const r = [];
   store.all('projects').forEach((p) => hit(p.name, p.description) && r.push([`#/project/${p.id}`, 'projects', p.name, 'Project']));
-  store.all('notes').forEach((n) => hit(n.title, n.body, n.author, (n.tags || []).join(' ')) && r.push([`#/note/${n.id}`, KINDS[n.kind]?.icon || 'notes', n.title || 'Untitled', KINDS[n.kind]?.label]));
+  store.all('notes').forEach((n) => hit(n.title, n.body, n.author, n.source, (n.tags || []).join(' ')) && r.push([`#/note/${n.id}`, KINDS[n.kind]?.icon || 'notes', n.title || 'Untitled', KINDS[n.kind]?.label]));
   const ts = store.all('tasks').filter((t) => hit(t.title, t.notes)).sort((a, b) => a.done - b.done || sortOpen(a, b));
   ts.forEach((t) => {
     const p = t.projectId && store.get('projects', t.projectId);

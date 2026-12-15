@@ -60,6 +60,12 @@ main { padding: 56px 48px 120px; max-width: 820px; width: 100%; margin: 0 auto; 
   color: var(--muted); background: var(--surface); border: 1px solid var(--line);
 }
 .search-trigger kbd { margin-left: auto; font: 11px var(--sans); color: var(--muted); }
+.add-task-trigger {
+  display: flex; align-items: center; gap: 11px; padding: 7px 10px; margin-top: -10px; border-radius: 9px;
+  color: var(--accent); font-weight: 500; text-align: left; transition: background .15s;
+}
+.add-task-trigger:hover { background: var(--surface-2); }
+.quick-task .hint { font-size: 13px; color: var(--muted); margin: -6px 0 0; }
 
 .nav { display: flex; flex-direction: column; gap: 2px; }
 .nav a, .side-project {
@@ -191,6 +197,9 @@ textarea::placeholder, input::placeholder { color: var(--muted); }
 .prop { display: flex; align-items: center; gap: 8px; color: var(--muted); }
 .prop select, .prop input { border: 0; background: var(--surface-2); padding: 4px 8px; border-radius: 8px; color: var(--ink); outline: 0; }
 .prop input[type=text] { width: 180px; }
+.prop input.short { width: 110px; }
+.source-link { display: inline-flex; align-items: center; gap: 6px; margin-top: 12px; }
+.source-link svg { width: 14px; height: 14px; }
 .swatches { display: flex; gap: 6px; }
 .swatch { width: 18px; height: 18px; border-radius: 50%; background: var(--c); outline-offset: 2px; }
 .swatch.on { outline: 2px solid var(--c); }
