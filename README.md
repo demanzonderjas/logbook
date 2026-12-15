@@ -38,7 +38,7 @@ Search engines and crawlers are kept out three ways: an `X-Robots-Tag: noindex` 
 
 ## On your iPhone
 
-The iOS app ("Puzzel Logbook" in App Store Connect, "Logbook" on the Home Screen) wraps the same files with [Capacitor](https://capacitorjs.com) and is installed through TestFlight. It adds reminders for timed to-dos: give a task a time ("Dentist tomorrow at 14:30") and the phone notifies you 15 minutes before (change it per task).
+The iOS app ("Logbook: Life & Work" in App Store Connect and TestFlight, "Logbook" on the Home Screen) wraps the same files with [Capacitor](https://capacitorjs.com) and is installed through TestFlight. It adds reminders for timed to-dos: give a task a time ("Dentist tomorrow at 14:30") and the phone notifies you 15 minutes before (change it per task).
 
 Reminders are scheduled on the phone itself from your synced tasks, so an appointment you add on the laptop gets its reminder once the phone app has opened and synced.
 
