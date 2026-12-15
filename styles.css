@@ -310,7 +310,7 @@ body.typing .write-bar:hover { opacity: 1; }
 .write-count { justify-self: end; }
 .write-area {
   width: 100%; border: 0; outline: 0; resize: none; background: none; overflow: hidden; display: block;
-  font: 20px/1.85 var(--serif); color: var(--ink); padding: 12vh 0 40vh; caret-color: var(--accent);
+  font: 20px/1.85 var(--serif); color: var(--ink); padding: 12vh 0 60vh; caret-color: var(--accent);
 }
 .write-area::placeholder { color: var(--muted); opacity: .6; font-style: italic; }
 

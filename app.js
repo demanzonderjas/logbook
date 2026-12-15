@@ -388,6 +388,7 @@ function render() {
     const ta = $('.write-area');
     ta.focus({ preventScroll: true });
     ta.setSelectionRange(ta.value.length, ta.value.length);
+    keepRoomBelow(ta);
   }
   if (ui.focus) { $(ui.focus)?.focus(); ui.focus = null; }
 }
@@ -414,6 +415,31 @@ function renderSidebar() {
 }
 
 function autosize(el) { el.style.height = 'auto'; el.style.height = el.scrollHeight + 'px'; }
+
+/** Where the caret sits inside a textarea, in px from its top (measured with a hidden mirror). */
+function caretTop(ta) {
+  const cs = getComputedStyle(ta);
+  const m = document.createElement('div');
+  for (const p of ['boxSizing', 'width', 'paddingTop', 'paddingRight', 'paddingLeft', 'borderTopWidth', 'borderRightWidth', 'borderLeftWidth',
+    'fontFamily', 'fontSize', 'fontWeight', 'fontStyle', 'lineHeight', 'letterSpacing', 'wordSpacing', 'textIndent', 'tabSize']) m.style[p] = cs[p];
+  Object.assign(m.style, { position: 'absolute', visibility: 'hidden', top: '0', left: '-9999px', whiteSpace: 'pre-wrap', overflowWrap: 'break-word' });
+  m.textContent = ta.value.slice(0, ta.selectionEnd);
+  const mark = document.createElement('span');
+  mark.textContent = '​';
+  m.appendChild(mark);
+  document.body.appendChild(m);
+  const y = mark.offsetTop + mark.offsetHeight;
+  m.remove();
+  return y;
+}
+
+/** Writing space: keep the line you're on in the upper half, so there's always room below to write into. */
+function keepRoomBelow(ta) {
+  const vh = window.visualViewport?.height || window.innerHeight;
+  const caretY = ta.getBoundingClientRect().top + caretTop(ta);
+  const over = caretY - vh * 0.5;
+  if (over > 0) window.scrollBy({ top: over });
+}
 
 function toast(msg) {
   const t = document.createElement('div');
@@ -537,6 +563,7 @@ document.addEventListener('input', (e) => {
   if (el.classList.contains('write-area')) {
     document.body.classList.add('typing');
     $('#wc').textContent = words(el.value);
+    keepRoomBelow(el);
   }
   if (el.dataset.day) return store.setDay(el.dataset.day, el.value);
   const b = el.dataset.bind;
