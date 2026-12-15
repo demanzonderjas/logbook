@@ -19,6 +19,7 @@ const color = (c) => COLORS[c] || COLORS.sage;
 const ICONS = {
   today: '<circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2.5 12h2M19.5 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
   tasks: '<circle cx="12" cy="12" r="9"/><path d="m8.5 12 2.5 2.5 4.5-5"/>',
+  calendar: '<rect x="3.5" y="5" width="17" height="15.5" rx="2.5"/><path d="M3.5 10h17M8 3v4M16 3v4"/><path d="M12 13.5V16l1.8 1.2"/>',
   projects: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
   notes: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h4"/>',
   journal: '<path d="M2 5h6a4 4 0 0 1 4 4v11a3 3 0 0 0-3-3H2zM22 5h-6a4 4 0 0 0-4 4v11a3 3 0 0 1 3-3h7z"/>',
@@ -165,6 +166,17 @@ function noteCard(n) {
 
 const sortOpen = (a, b) => (a.due || '9999').localeCompare(b.due || '9999') || (a.time || '99').localeCompare(b.time || '99') || a.created - b.created;
 const openTasks = () => store.all('tasks').filter((t) => !t.done);
+/** Repeating to-dos and appointments (anything with a time) live under Scheduled, not Tasks. */
+const isScheduled = (t) => !!(t.repeat || t.time);
+/** Open tasks bucketed by when they're due. */
+const byWhen = (open, t) => [
+  ['Overdue', open.filter((x) => x.due && x.due < t), 'warn'],
+  ['Today', open.filter((x) => x.due === t)],
+  ['Next 7 days', open.filter((x) => x.due > t && x.due <= addDays(t, 7))],
+  ['Later', open.filter((x) => x.due > addDays(t, 7))],
+  ['Anytime', open.filter((x) => !x.due)],
+];
+const groupList = (groups, o) => groups.filter((g) => g[1].length).map(([l, ts, c]) => `<div class="group-label ${c || ''}">${l}</div>${taskList(ts, o)}`).join('');
 
 // ── Views ────────────────────────────────────────────────────
 function dayView(date) {
@@ -204,15 +216,9 @@ function tasksView() {
   const projects = store.all('projects').filter((p) => p.status !== 'done');
   const f = ui.taskFilter;
   const match = (x) => f === 'all' || (f === 'none' ? !x.projectId : x.projectId === f);
-  const open = openTasks().filter(match).sort(sortOpen);
-  const groups = [
-    ['Overdue', open.filter((x) => x.due && x.due < t), 'warn'],
-    ['Today', open.filter((x) => x.due === t)],
-    ['Next 7 days', open.filter((x) => x.due > t && x.due <= addDays(t, 7))],
-    ['Later', open.filter((x) => x.due > addDays(t, 7))],
-    ['Anytime', open.filter((x) => !x.due)],
-  ];
-  const done = store.all('tasks').filter((x) => x.done && match(x)).sort((a, b) => (b.doneAt || 0) - (a.doneAt || 0));
+  const open = openTasks().filter((x) => match(x) && !isScheduled(x)).sort(sortOpen);
+  const scheduled = openTasks().filter((x) => match(x) && isScheduled(x)).length;
+  const done = store.all('tasks').filter((x) => x.done && match(x) && !isScheduled(x)).sort((a, b) => (b.doneAt || 0) - (a.doneAt || 0));
   return `<header class="page-head"><p class="eyebrow">${open.length} open</p><h1>Tasks</h1></header>
     ${capture({ kinds: ['task'], project: f !== 'all' && f !== 'none' ? f : '' })}
     <div class="tabs">
@@ -221,10 +227,28 @@ function tasksView() {
       <button class="${f === 'none' ? 'on' : ''}" data-action="filter" data-id="none">Loose ends</button>
     </div>
     <section>
-      ${open.length ? groups.filter((g) => g[1].length).map(([l, ts, c]) => `<div class="group-label ${c || ''}">${l}</div>${taskList(ts, { showProject: f === 'all' })}`).join('') : '<p class="empty">All clear.</p>'}
+      ${open.length ? groupList(byWhen(open, t), { showProject: f === 'all' }) : '<p class="empty">All clear.</p>'}
+      ${scheduled ? `<p class="subtle" style="font-size:14px;margin-top:14px"><a class="link-btn with-icon" href="#/scheduled">${icon('calendar')} ${scheduled} repeating or timed in Scheduled</a></p>` : ''}
     </section>
     ${done.length ? `<section><h2>Completed <span class="spacer"></span><button class="link-btn" data-action="show-done">${ui.showDone ? 'Hide' : `Show ${done.length}`}</button></h2>
       ${ui.showDone ? taskList(done.slice(0, 50), { showProject: f === 'all' }) : ''}</section>` : ''}`;
+}
+
+function scheduledView() {
+  const t = todayStr();
+  const open = openTasks().filter(isScheduled).sort(sortOpen);
+  const appts = open.filter((x) => !x.repeat);
+  const routines = open.filter((x) => x.repeat).sort((a, b) => a.repeat - b.repeat || sortOpen(a, b));
+  return `<header class="page-head"><p class="eyebrow">${appts.length} appointment${appts.length === 1 ? '' : 's'} · ${routines.length} repeating</p><h1>Scheduled</h1></header>
+    ${capture({ kinds: ['task'], placeholder: 'Dentist tomorrow at 14:30…' })}
+    <section>
+      <h2>Appointments</h2>
+      ${appts.length ? groupList(byWhen(appts, t)) : '<p class="empty">Nothing booked. Add a time to plan one.</p>'}
+    </section>
+    <section>
+      <h2>Repeating</h2>
+      ${routines.length ? taskList(routines) : '<p class="empty">No routines yet. Try “read for 30 minutes every day”.</p>'}
+    </section>`;
 }
 
 function projectCard(p) {
@@ -371,7 +395,7 @@ function route() {
 function render() {
   const { view, arg } = route();
   const views = {
-    today: () => dayView(todayStr()), day: () => dayView(arg || todayStr()), tasks: tasksView,
+    today: () => dayView(todayStr()), day: () => dayView(arg || todayStr()), tasks: tasksView, scheduled: scheduledView,
     projects: projectsView, project: () => projectView(arg), notes: () => notesView(arg), note: () => noteView(arg), journal: journalView,
     write: () => writeView(/^\d{4}-\d{2}-\d{2}$/.test(arg) ? arg : todayStr()),
   };
@@ -408,7 +432,7 @@ document.addEventListener('focusout', () => setTimeout(() => {
 
 function renderSidebar() {
   const open = openTasks();
-  $('#openCount').textContent = open.length || '';
+  $('#openCount').textContent = open.filter((t) => !isScheduled(t)).length || '';
   $('#sideProjects').innerHTML = store.all('projects').filter((p) => p.status === 'active').map((p) =>
     `<a class="side-project" href="#/project/${p.id}"><span class="em">${esc(p.emoji)}</span>${esc(p.name)}</a>`).join('')
     || '<p class="subtle" style="font-size:13px;padding:0 10px;margin:0">No projects yet</p>';
@@ -623,7 +647,7 @@ document.addEventListener('submit', (e) => {
     const when = p.due || due || (p.repeat || p.time ? todayStr() : null);
     store.add('tasks', { title: p.title, done: false, projectId: project || null, due: when, time: p.time, remind: p.time ? DEFAULT_REMIND : null, notes: '', repeat: p.repeat });
     const bits = [p.time && `${dueInfo(when).label} at ${p.time}, reminder 15 min before`, p.repeat && `repeats ${repeatLabel(p.repeat)}`].filter(Boolean);
-    if (bits.length) toast(bits.join(' · ').replace(/^./, (c) => c.toUpperCase()));
+    if (bits.length) toast(bits.join(' · ').replace(/^./, (c) => c.toUpperCase()) + (route().view === 'tasks' ? ' — in Scheduled' : ''));
     else if (p.due && p.due !== due) toast(`Planned for ${dueInfo(p.due).label}`);
     ui.focus = '[data-capture] input';
     render();
