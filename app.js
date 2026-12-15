@@ -1,0 +1,694 @@
+import { store, todayStr, addDays } from './store.js';
+import { sync } from './sync.js';
+
+// ── Helpers ──────────────────────────────────────────────────
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) =>
+  ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const LOCALE = 'en-GB';
+const asDate = (s) => new Date(s + 'T12:00');
+const fmt = (s, o) => asDate(s).toLocaleDateString(LOCALE, o);
+const fmtTs = (ts) => new Date(ts).toLocaleDateString(LOCALE, { day: 'numeric', month: 'short', year: 'numeric' });
+const tsDay = (ts) => todayStr(new Date(ts));
+
+const COLORS = { sage: '#7d9a82', clay: '#c08a6f', sky: '#7f9fb5', sand: '#c4a96b', plum: '#9d859f', slate: '#8a8f98' };
+const color = (c) => COLORS[c] || COLORS.sage;
+
+const ICONS = {
+  today: '<circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2.5 12h2M19.5 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
+  tasks: '<circle cx="12" cy="12" r="9"/><path d="m8.5 12 2.5 2.5 4.5-5"/>',
+  projects: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
+  notes: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h4"/>',
+  journal: '<path d="M2 5h6a4 4 0 0 1 4 4v11a3 3 0 0 0-3-3H2zM22 5h-6a4 4 0 0 0-4 4v11a3 3 0 0 1 3-3h7z"/>',
+  book: '<path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20V3H6.5A2.5 2.5 0 0 0 4 5.5z"/><path d="M4 19.5A2.5 2.5 0 0 0 6.5 22H20v-5"/>',
+  idea: '<path d="M9 18h6M10 21.5h4M12 2.5a6.5 6.5 0 0 0-3.8 11.8c.5.4.8 1 .8 1.7h6c0-.7.3-1.3.8-1.7A6.5 6.5 0 0 0 12 2.5z"/>',
+  search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  check: '<path d="m5 12.5 4.5 4.5L19 7.5"/>',
+  moon: '<path d="M20.5 13.2A8.5 8.5 0 1 1 10.8 3.5a6.6 6.6 0 0 0 9.7 9.7z"/>',
+  download: '<path d="M12 3v12m0 0-4-4m4 4 4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/>',
+  upload: '<path d="M12 15V3m0 0L8 7m4-4 4 4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/>',
+  more: '<circle cx="5" cy="12" r=".8"/><circle cx="12" cy="12" r=".8"/><circle cx="19" cy="12" r=".8"/>',
+  left: '<path d="m15 18-6-6 6-6"/>',
+  right: '<path d="m9 18 6-6-6-6"/>',
+  leaf: '<path d="M5 19c0-8 5-13.5 15-15-1 10-7 15-15 15z"/><path d="M5 19 13 11"/>',
+  pen: '<path d="M4 20h4L19 9l-4-4L4 16z"/>',
+  repeat: '<path d="m17 2 4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="m7 22-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/>',
+  sliders: '<path d="M4 6h9M17 6h3M4 12h3M11 12h9M4 18h11M19 18h1"/><circle cx="15" cy="6" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="18" r="2"/>',
+  expand: '<path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/>',
+  close: '<path d="M6 6l12 12M18 6 6 18"/>',
+};
+const icon = (n) => `<svg class="i" viewBox="0 0 24 24">${ICONS[n] || ''}</svg>`;
+
+const KINDS = { note: { label: 'Note', icon: 'notes' }, idea: { label: 'Idea', icon: 'idea' }, book: { label: 'Book', icon: 'book' } };
+const BOOK_STATUS = { want: 'Want to read', reading: 'Reading', finished: 'Finished', paused: 'Set aside' };
+
+// Tiny, safe markdown (input is escaped first)
+function md(src) {
+  if (!src || !src.trim()) return '';
+  const inline = (t) => t
+    .replace(/`([^`]+)`/g, '<code>$1</code>')
+    .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
+    .replace(/(^|[^*])\*(?!\s)(.+?)\*/g, '$1<em>$2</em>')
+    .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>');
+  let html = '', list = null;
+  const open = (k) => { if (list !== k) { close(); html += k === 'checks' ? '<ul class="checks">' : `<${k}>`; list = k; } };
+  const close = () => { if (list) { html += list === 'ol' ? '</ol>' : '</ul>'; list = null; } };
+  for (const l of esc(src).split('\n')) {
+    let m;
+    if ((m = l.match(/^(#{1,3})\s+(.*)/))) { close(); const n = m[1].length + 2; html += `<h${n}>${inline(m[2])}</h${n}>`; }
+    else if ((m = l.match(/^\s*[-*]\s+\[( |x)\]\s+(.*)/i))) { open('checks'); html += `<li class="${m[1] === ' ' ? '' : 'checked'}">${inline(m[2])}</li>`; }
+    else if ((m = l.match(/^\s*[-*]\s+(.*)/))) { open('ul'); html += `<li>${inline(m[1])}</li>`; }
+    else if ((m = l.match(/^\s*\d+[.)]\s+(.*)/))) { open('ol'); html += `<li>${inline(m[1])}</li>`; }
+    else if ((m = l.match(/^&gt;\s?(.*)/))) { close(); html += `<blockquote>${inline(m[1])}</blockquote>`; }
+    else if (!l.trim()) close();
+    else { close(); html += `<p>${inline(l)}</p>`; }
+  }
+  close();
+  return html;
+}
+const plain = (s, n = 160) => String(s || '').replace(/(^|\n)\s*([-*]|\d+[.)])\s+(\[[ x]\]\s*)?/gi, '$1').replace(/[#*>`_\[\]]/g, '').replace(/\s+/g, ' ').trim().slice(0, n);
+
+function dueInfo(due) {
+  const t = todayStr();
+  if (due < t) return { label: due === addDays(t, -1) ? 'Yesterday' : fmt(due, { day: 'numeric', month: 'short' }), cls: 'overdue' };
+  if (due === t) return { label: 'Today', cls: 'today' };
+  if (due === addDays(t, 1)) return { label: 'Tomorrow', cls: '' };
+  if (due <= addDays(t, 6)) return { label: fmt(due, { weekday: 'long' }), cls: '' };
+  return { label: fmt(due, { day: 'numeric', month: 'short' }), cls: '' };
+}
+
+function greeting() {
+  const h = new Date().getHours();
+  return h < 6 ? 'Good night' : h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening';
+}
+
+const repeatLabel = (n) => n === 1 ? 'daily' : n === 7 ? 'weekly' : n % 7 === 0 ? `every ${n / 7} weeks` : `every ${n} days`;
+
+/** "water the plants every 3 days" → { title: 'water the plants', repeat: 3 } */
+function parseRepeat(text) {
+  const m = text.match(/\s+(?:every\s+(\d+)\s+days?|every\s+day|daily|every\s+(\d+)\s+weeks?|every\s+week|weekly)\s*$/i);
+  if (!m) return { title: text, repeat: null };
+  const repeat = m[1] ? +m[1] : m[2] ? +m[2] * 7 : /week/i.test(m[0]) ? 7 : 1;
+  return { title: text.slice(0, m.index).trim() || text, repeat: repeat > 0 ? repeat : null };
+}
+
+const words = (s) => { const n = (String(s).match(/\S+/g) || []).length; return n ? `${n} word${n === 1 ? '' : 's'}` : ''; };
+const PROMPTS = ['Start anywhere.', 'What’s on your mind?', 'What are you noticing today?', 'What is taking up space in your head?',
+  'What felt good today?', 'What are you curious about right now?', 'Write it out. Only you will read this.'];
+const promptFor = (date) => PROMPTS[Math.floor(asDate(date).getTime() / 864e5) % PROMPTS.length];
+
+const ui = { capture: 'task', taskFilter: 'all', showDone: false, focus: null, backHash: '#/journal', pending: false, signin: { step: 'email', error: '' } };
+
+// ── Pieces ───────────────────────────────────────────────────
+const projChip = (p) => p ? `<a class="chip proj" href="#/project/${p.id}" style="--c:${color(p.color)}">${esc(p.name)}</a>` : '';
+
+function taskRow(t, { showProject = true } = {}) {
+  const p = showProject && t.projectId && store.get('projects', t.projectId);
+  const d = t.due && !t.done ? dueInfo(t.due) : null;
+  return `<li class="task ${t.done ? 'done' : ''}">
+    <button class="check" data-action="toggle" data-id="${t.id}" aria-label="Complete">${icon('check')}</button>
+    <input class="task-title" value="${esc(t.title)}" data-bind="tasks:${t.id}:title" aria-label="Task">
+    <span class="task-meta">${projChip(p)}${d ? `<span class="chip ${d.cls}">${d.label}</span>` : ''}${t.repeat && !t.done ? `<span class="chip" title="Repeats ${repeatLabel(t.repeat)}">${icon('repeat')}${t.repeat === 1 ? 'daily' : t.repeat === 7 ? 'weekly' : t.repeat + 'd'}</span>` : ''}${t.notes ? `<span class="chip" title="Has notes">${icon('pen')}</span>` : ''}</span>
+    <button class="icon-btn more" data-action="task-menu" data-id="${t.id}" aria-label="Details">${icon('more')}</button>
+  </li>`;
+}
+const taskList = (ts, o) => ts.length ? `<ul class="tasks">${ts.map((t) => taskRow(t, o)).join('')}</ul>` : '';
+
+function capture({ project = '', due = '', kinds = ['task', 'note'], placeholder } = {}) {
+  const k = kinds.includes(ui.capture) ? ui.capture : kinds[0];
+  const ph = placeholder || (k === 'task' ? 'Add a task…' : k === 'book' ? 'Book title…' : 'New note title…');
+  return `<form class="capture" data-capture data-project="${project}" data-due="${due}" data-kind="${k}">
+    ${icon('plus')}
+    <input name="text" placeholder="${ph}" autocomplete="off" enterkeyhint="done">
+    ${kinds.length > 1 ? `<div class="seg">${kinds.map((x) => `<button type="button" class="${x === k ? 'on' : ''}" data-action="capture-kind" data-id="${x}">${x[0].toUpperCase() + x.slice(1)}</button>`).join('')}</div>` : ''}
+  </form>`;
+}
+
+function noteCard(n) {
+  const k = KINDS[n.kind] || KINDS.note;
+  const p = n.projectId && store.get('projects', n.projectId);
+  const book = n.kind === 'book'
+    ? `<div class="subtle" style="font-size:14px">${esc(n.author || 'Unknown author')}${n.rating ? ` · <span class="stars">${'★'.repeat(n.rating)}</span>` : ''}</div>` : '';
+  return `<a class="card" href="#/note/${n.id}">
+    <div class="kind">${icon(k.icon)} ${n.kind === 'book' ? BOOK_STATUS[n.bookStatus] || 'Book' : k.label}${p ? ` · ${esc(p.name)}` : ''}</div>
+    <h3>${esc(n.title) || '<span class="subtle">Untitled</span>'}</h3>${book}
+    <p>${esc(plain(n.body))}</p>
+    <small>${fmtTs(n.updated)}</small>
+  </a>`;
+}
+
+const sortOpen = (a, b) => (a.due || '9999').localeCompare(b.due || '9999') || a.created - b.created;
+const openTasks = () => store.all('tasks').filter((t) => !t.done);
+
+// ── Views ────────────────────────────────────────────────────
+function dayView(date) {
+  const t = todayStr();
+  const isToday = date === t;
+  const tasks = store.all('tasks');
+  const focus = tasks.filter((x) => !x.done && x.due && (isToday ? x.due <= date : x.due === date)).sort(sortOpen);
+  const done = tasks.filter((x) => x.done && x.doneAt && tsDay(x.doneAt) === date);
+  const touched = store.all('notes').filter((n) => tsDay(n.updated) === date || tsDay(n.created) === date);
+  const prev = addDays(date, -1), next = addDays(date, 1);
+  const nav = (d) => (d === t ? '#/today' : `#/day/${d}`);
+
+  return `<header class="page-head">
+      <div class="row"><p class="eyebrow">${isToday ? greeting() : date < t ? 'Looking back' : 'Looking ahead'}</p>
+        <div class="day-nav">
+          <a class="icon-btn" href="${nav(prev)}" title="Previous day">${icon('left')}</a>
+          ${isToday ? '' : '<a class="btn" href="#/today">Today</a>'}
+          <a class="icon-btn" href="${nav(next)}" title="Next day">${icon('right')}</a>
+        </div></div>
+      <h1>${fmt(date, { weekday: 'long', day: 'numeric', month: 'long' })}</h1>
+    </header>
+    ${capture({ due: date, placeholder: isToday ? 'What needs doing today?' : undefined })}
+    <section>
+      <h2>${isToday ? 'Focus' : 'Planned'}</h2>
+      ${focus.length ? taskList(focus) : `<p class="empty">${isToday ? 'Nothing due. A spacious day.' : 'Nothing planned.'}</p>`}
+      ${done.length ? `<div class="group-label">Done</div>${taskList(done)}` : ''}
+    </section>
+    <section class="daylog">
+      <h2>Day log <span class="spacer"></span><a class="link-btn with-icon" href="#/write/${date}">${icon('expand')} Writing space</a></h2>
+      <textarea class="write" data-day="${date}" placeholder="${isToday ? promptFor(date) : 'Nothing written for this day.'}">${esc(store.day(date).body)}</textarea>
+    </section>
+    ${touched.length ? `<section><h2>Notes from this day</h2><div class="grid">${touched.slice(0, 6).map(noteCard).join('')}</div></section>` : ''}`;
+}
+
+function tasksView() {
+  const t = todayStr();
+  const projects = store.all('projects').filter((p) => p.status !== 'done');
+  const f = ui.taskFilter;
+  const match = (x) => f === 'all' || (f === 'none' ? !x.projectId : x.projectId === f);
+  const open = openTasks().filter(match).sort(sortOpen);
+  const groups = [
+    ['Overdue', open.filter((x) => x.due && x.due < t), 'warn'],
+    ['Today', open.filter((x) => x.due === t)],
+    ['Next 7 days', open.filter((x) => x.due > t && x.due <= addDays(t, 7))],
+    ['Later', open.filter((x) => x.due > addDays(t, 7))],
+    ['Anytime', open.filter((x) => !x.due)],
+  ];
+  const done = store.all('tasks').filter((x) => x.done && match(x)).sort((a, b) => (b.doneAt || 0) - (a.doneAt || 0));
+  return `<header class="page-head"><p class="eyebrow">${open.length} open</p><h1>Tasks</h1></header>
+    ${capture({ kinds: ['task'], project: f !== 'all' && f !== 'none' ? f : '' })}
+    <div class="tabs">
+      <button class="${f === 'all' ? 'on' : ''}" data-action="filter" data-id="all">Everything</button>
+      ${projects.map((p) => `<button class="${f === p.id ? 'on' : ''}" data-action="filter" data-id="${p.id}">${esc(p.emoji)} ${esc(p.name)}</button>`).join('')}
+      <button class="${f === 'none' ? 'on' : ''}" data-action="filter" data-id="none">Loose ends</button>
+    </div>
+    <section>
+      ${open.length ? groups.filter((g) => g[1].length).map(([l, ts, c]) => `<div class="group-label ${c || ''}">${l}</div>${taskList(ts, { showProject: f === 'all' })}`).join('') : '<p class="empty">All clear.</p>'}
+    </section>
+    ${done.length ? `<section><h2>Completed <span class="spacer"></span><button class="link-btn" data-action="show-done">${ui.showDone ? 'Hide' : `Show ${done.length}`}</button></h2>
+      ${ui.showDone ? taskList(done.slice(0, 50), { showProject: f === 'all' }) : ''}</section>` : ''}`;
+}
+
+function projectCard(p) {
+  const ts = store.all('tasks').filter((t) => t.projectId === p.id);
+  const done = ts.filter((t) => t.done).length;
+  const notes = store.all('notes').filter((n) => n.projectId === p.id).length;
+  const pct = ts.length ? Math.round((done / ts.length) * 100) : 0;
+  return `<a class="card project-card" href="#/project/${p.id}" style="--c:${color(p.color)}">
+    <span class="em">${esc(p.emoji)}</span><h3>${esc(p.name)}</h3>
+    ${p.description ? `<p>${esc(p.description)}</p>` : ''}
+    <div class="progress"><span style="width:${pct}%"></span></div>
+    <small>${ts.length - done} open · ${notes} note${notes === 1 ? '' : 's'}</small>
+  </a>`;
+}
+
+function projectsView() {
+  const ps = store.all('projects');
+  const active = ps.filter((p) => p.status === 'active');
+  const rest = ps.filter((p) => p.status !== 'active');
+  return `<header class="page-head"><p class="eyebrow">Work, play, everything in between</p><h1>Projects</h1></header>
+    <section><div class="grid">${active.map(projectCard).join('')}
+      <button class="card new" data-action="new-project">${icon('plus')} New project</button></div></section>
+    ${rest.length ? `<section><h2>Paused & finished</h2><div class="grid">${rest.map(projectCard).join('')}</div></section>` : ''}`;
+}
+
+function projectView(id) {
+  const p = store.get('projects', id);
+  if (!p) return notFound();
+  const ts = store.all('tasks').filter((t) => t.projectId === id);
+  const open = ts.filter((t) => !t.done).sort(sortOpen);
+  const done = ts.filter((t) => t.done).sort((a, b) => (b.doneAt || 0) - (a.doneAt || 0));
+  const notes = store.all('notes').filter((n) => n.projectId === id).sort((a, b) => b.updated - a.updated);
+  return `<a class="back" href="#/projects">${icon('left')} Projects</a>
+    <header class="page-head" style="margin-bottom:0">
+      <div class="row"><input class="emoji-input" value="${esc(p.emoji)}" data-bind="projects:${id}:emoji" aria-label="Emoji">
+      <input class="h1-input" value="${esc(p.name)}" data-bind="projects:${id}:name" placeholder="Project name"></div>
+      <textarea class="lede-input" rows="1" data-bind="projects:${id}:description" placeholder="What is this about?">${esc(p.description)}</textarea>
+    </header>
+    <div class="props">
+      <label class="prop">Status <select data-bind="projects:${id}:status">
+        ${['active', 'paused', 'done'].map((s) => `<option value="${s}" ${p.status === s ? 'selected' : ''}>${{ active: 'Active', paused: 'Paused', done: 'Finished' }[s]}</option>`).join('')}
+      </select></label>
+      <span class="prop">Colour <span class="swatches">${Object.keys(COLORS).map((c) => `<button class="swatch ${p.color === c ? 'on' : ''}" style="--c:${COLORS[c]}" data-action="color" data-id="${id}:${c}" aria-label="${c}"></button>`).join('')}</span></span>
+    </div>
+    ${capture({ project: id })}
+    <section><h2>Tasks</h2>
+      ${open.length ? taskList(open, { showProject: false }) : '<p class="empty">No open tasks.</p>'}
+      ${done.length ? `<div class="group-label"><button class="link-btn" data-action="show-done">${ui.showDone ? 'Hide' : 'Show'} ${done.length} completed</button></div>${ui.showDone ? taskList(done, { showProject: false }) : ''}` : ''}
+    </section>
+    <section><h2>Notes <span class="spacer"></span><button class="link-btn" data-action="new-note" data-id="note:${id}">+ New note</button></h2>
+      ${notes.length ? `<div class="grid">${notes.map(noteCard).join('')}</div>` : '<p class="empty">No notes yet.</p>'}
+    </section>
+    <div class="meta-foot">Started ${fmtTs(p.created)}<button class="btn danger" data-action="del-project" data-id="${id}">Delete project</button></div>`;
+}
+
+function notesView(kind) {
+  const all = store.all('notes').slice().sort((a, b) => b.updated - a.updated);
+  const list = kind ? all.filter((n) => n.kind === kind) : all;
+  const tab = (k, l) => `<a href="#/notes${k ? '/' + k : ''}" class="${(kind || '') === k ? 'on' : ''}">${l}</a>`;
+  let body;
+  if (kind === 'book') {
+    const by = (s) => list.filter((n) => (n.bookStatus || 'want') === s);
+    body = ['reading', 'want', 'finished', 'paused'].map((s) => by(s).length
+      ? `<section><h2>${BOOK_STATUS[s]}</h2><div class="grid">${by(s).map(noteCard).join('')}</div></section>` : '').join('')
+      || '<p class="empty">No books yet. Add the one on your nightstand.</p>';
+  } else {
+    body = list.length ? `<div class="grid">${list.map(noteCard).join('')}</div>` : '<p class="empty">Nothing here yet.</p>';
+  }
+  const kinds = kind ? [kind] : ['note', 'idea', 'book'];
+  return `<header class="page-head"><p class="eyebrow">${all.length} notes</p><h1>Notes</h1></header>
+    ${capture({ kinds })}
+    <div class="tabs">${tab('', 'All')}${tab('note', 'Notes')}${tab('idea', 'Ideas')}${tab('book', 'Books')}</div>
+    ${body}`;
+}
+
+function noteView(id) {
+  const n = store.get('notes', id);
+  if (!n) return notFound();
+  const projects = store.all('projects');
+  const isBook = n.kind === 'book';
+  return `<a class="back" href="#/notes${n.kind !== 'note' ? '/' + n.kind : ''}">${icon('left')} ${isBook ? 'Books' : 'Notes'}</a>
+    <header class="page-head" style="margin-bottom:0">
+      <input class="h1-input" value="${esc(n.title)}" data-bind="notes:${id}:title" placeholder="${isBook ? 'Book title' : 'Untitled'}">
+      ${isBook ? `<input class="lede-input" value="${esc(n.author)}" data-bind="notes:${id}:author" placeholder="by…">` : ''}
+    </header>
+    <div class="props">
+      <label class="prop">Type <select data-bind="notes:${id}:kind">${Object.entries(KINDS).map(([k, v]) => `<option value="${k}" ${n.kind === k ? 'selected' : ''}>${v.label}</option>`).join('')}</select></label>
+      ${isBook ? `<label class="prop">Status <select data-bind="notes:${id}:bookStatus">${Object.entries(BOOK_STATUS).map(([k, v]) => `<option value="${k}" ${(n.bookStatus || 'want') === k ? 'selected' : ''}>${v}</option>`).join('')}</select></label>
+        <span class="prop">Rating <span class="rate">${[1, 2, 3, 4, 5].map((r) => `<button class="${r <= (n.rating || 0) ? 'on' : ''}" data-action="rate" data-id="${id}:${r}">★</button>`).join('')}</span></span>` : ''}
+      <label class="prop">Project <select data-bind="notes:${id}:projectId"><option value="">—</option>${projects.map((p) => `<option value="${p.id}" ${n.projectId === p.id ? 'selected' : ''}>${esc(p.emoji)} ${esc(p.name)}</option>`).join('')}</select></label>
+      <label class="prop">Tags <input type="text" value="${esc((n.tags || []).join(', '))}" data-bind="notes:${id}:tags" placeholder="comma, separated"></label>
+    </div>
+    <div class="prose" data-edit="notes:${id}:body" data-placeholder="${isBook ? 'Thoughts, quotes, what stayed with you…' : 'Start writing…'}">${md(n.body)}</div>
+    <div class="meta-foot">Created ${fmtTs(n.created)} · edited ${fmtTs(n.updated)}<button class="btn danger" data-action="del-note" data-id="${id}">Delete</button></div>`;
+}
+
+function journalView() {
+  const t = todayStr();
+  const days = Object.entries(store.data.days).filter(([, d]) => d.body?.trim()).sort((a, b) => b[0].localeCompare(a[0]));
+  // last 12 weeks dots
+  const start = addDays(t, -83);
+  const dots = Array.from({ length: 84 }, (_, i) => addDays(start, i));
+  const has = new Set(days.map((d) => d[0]));
+  let month = '';
+  const items = days.map(([date, d]) => {
+    const m = fmt(date, { month: 'long', year: 'numeric' });
+    const head = m !== month ? `<div class="group-label">${(month = m)}</div>` : '';
+    return `${head}<a class="list-item" href="#/write/${date}"><span class="date">${fmt(date, { weekday: 'short', day: 'numeric' })}</span><span class="excerpt">${esc(plain(d.body, 200))}</span></a>`;
+  }).join('');
+  return `<header class="page-head"><div class="row"><div><p class="eyebrow">${days.length} ${days.length === 1 ? 'day' : 'days'} written</p><h1>Journal</h1></div>
+      <a class="btn primary" href="#/write/${t}" style="margin-left:auto">${icon('pen')} ${has.has(t) ? 'Continue today' : 'Write today'}</a></div></header>
+    <section class="paper" style="padding:18px 20px">
+      <div style="display:grid;grid-template-columns:repeat(12,1fr);grid-auto-flow:column;grid-template-rows:repeat(7,1fr);gap:4px">
+        ${dots.map((d) => `<a href="#/write/${d}" title="${fmt(d, { weekday: 'short', day: 'numeric', month: 'short' })}" style="aspect-ratio:1;border-radius:4px;max-height:18px;background:${has.has(d) ? 'var(--accent)' : 'var(--surface-2)'};${d === t ? 'outline:1.5px solid var(--accent);outline-offset:1px' : ''}"></a>`).join('')}
+      </div>
+    </section>
+    <section class="list">${items || '<p class="empty">No entries yet.</p>'}</section>`;
+}
+
+/** A quiet, full-screen page with nothing but your words. */
+function writeView(date) {
+  const t = todayStr();
+  const body = store.day(date).body || '';
+  const label = fmt(date, { weekday: 'long', day: 'numeric', month: 'long', ...(date.slice(0, 4) !== t.slice(0, 4) ? { year: 'numeric' } : {}) });
+  return `<div class="write-space">
+    <header class="write-bar">
+      <a class="write-done" href="${ui.backHash}">${icon('left')} Done</a>
+      <span class="write-date">${date === t ? 'Today' : label}</span>
+      <span class="write-count" id="wc">${words(body)}</span>
+    </header>
+    <textarea class="write-area" data-day="${date}" placeholder="${promptFor(date)}" spellcheck="true" aria-label="Journal entry for ${label}">${esc(body)}</textarea>
+  </div>`;
+}
+
+const notFound = () => `<p class="empty">This page has wandered off. <a href="#/today" style="color:var(--accent)">Back to today</a></p>`;
+
+// ── Render ───────────────────────────────────────────────────
+const main = $('#main');
+function route() {
+  const [view = 'today', arg] = location.hash.replace(/^#\/?/, '').split('/');
+  return { view: view || 'today', arg };
+}
+
+function render() {
+  const { view, arg } = route();
+  const views = {
+    today: () => dayView(todayStr()), day: () => dayView(arg || todayStr()), tasks: tasksView,
+    projects: projectsView, project: () => projectView(arg), notes: () => notesView(arg), note: () => noteView(arg), journal: journalView,
+    write: () => writeView(/^\d{4}-\d{2}-\d{2}$/.test(arg) ? arg : todayStr()),
+  };
+  const writing = view === 'write';
+  if (!writing) ui.backHash = location.hash || '#/today';
+  document.body.classList.toggle('focus-mode', writing);
+  document.body.classList.remove('typing');
+  main.innerHTML = (views[view] || views.today)();
+  const navKey = { day: 'today', project: 'projects', note: 'notes', write: 'journal' }[view] || view;
+  $$('[data-nav]').forEach((a) => a.classList.toggle('active', a.dataset.nav === navKey));
+  renderSidebar();
+  $$('textarea', main).forEach(autosize);
+  if (writing) {
+    const ta = $('.write-area');
+    ta.focus({ preventScroll: true });
+    ta.setSelectionRange(ta.value.length, ta.value.length);
+  }
+  if (ui.focus) { $(ui.focus)?.focus(); ui.focus = null; }
+}
+
+/** Changes from another device: don't pull the rug out while you're typing. */
+const editing = () => {
+  const a = document.activeElement;
+  return !!a && a.matches('input:not([type=checkbox]), textarea, select') && !a.closest('#searchDialog');
+};
+function onStoreChange(src) {
+  if (src === 'remote' && editing()) ui.pending = true;
+  else render();
+}
+document.addEventListener('focusout', () => setTimeout(() => {
+  if (ui.pending && !editing()) { ui.pending = false; render(); }
+}, 0));
+
+function renderSidebar() {
+  const open = openTasks();
+  $('#openCount').textContent = open.length || '';
+  $('#sideProjects').innerHTML = store.all('projects').filter((p) => p.status === 'active').map((p) =>
+    `<a class="side-project" href="#/project/${p.id}"><span class="em">${esc(p.emoji)}</span>${esc(p.name)}</a>`).join('')
+    || '<p class="subtle" style="font-size:13px;padding:0 10px;margin:0">No projects yet</p>';
+}
+
+function autosize(el) { el.style.height = 'auto'; el.style.height = el.scrollHeight + 'px'; }
+
+function toast(msg) {
+  const t = document.createElement('div');
+  t.className = 'toast'; t.textContent = msg;
+  document.body.appendChild(t);
+  setTimeout(() => t.remove(), 2200);
+}
+
+// ── Actions ──────────────────────────────────────────────────
+const taskDlg = $('#taskDialog');
+function openTask(id) {
+  const t = store.get('tasks', id);
+  if (!t) return;
+  taskDlg.innerHTML = `<form method="dialog" class="sheet">
+    <input class="sheet-title" value="${esc(t.title)}" data-bind="tasks:${id}:title">
+    <div class="row">
+      <label>Project<select data-bind="tasks:${id}:projectId"><option value="">— None</option>${store.all('projects').map((p) => `<option value="${p.id}" ${t.projectId === p.id ? 'selected' : ''}>${esc(p.emoji)} ${esc(p.name)}</option>`).join('')}</select></label>
+      <label>Due<input type="date" value="${t.due || ''}" data-bind="tasks:${id}:due"></label>
+    </div>
+    <label>Repeat
+      <span class="repeat-input">every <input type="number" min="1" max="365" inputmode="numeric" value="${t.repeat || ''}" placeholder="–" data-bind="tasks:${id}:repeat"> days</span>
+      <span class="hint">Leave empty for a one-off. When you tick it off, the next one appears that many days later.</span>
+    </label>
+    <textarea data-bind="tasks:${id}:notes" placeholder="Notes, links, details…">${esc(t.notes)}</textarea>
+    <div class="sheet-actions"><button type="button" class="btn danger" data-action="del-task" data-id="${id}">Delete</button><button class="btn primary">Done</button></div>
+  </form>`;
+  taskDlg.showModal();
+}
+taskDlg.addEventListener('close', render);
+taskDlg.addEventListener('click', (e) => { if (e.target === taskDlg) taskDlg.close(); });
+
+const actions = {
+  toggle(id) {
+    const t = store.get('tasks', id);
+    const wasDone = t.done;
+    store.toggleTask(id);
+    const next = !wasDone && t.nextId && store.get('tasks', t.nextId);
+    if (next) toast(`Next one: ${dueInfo(next.due).label}`);
+  },
+  'task-menu': openTask,
+  'del-task'(id) { store.remove('tasks', id); taskDlg.close(); },
+  'capture-kind'(k) { ui.capture = k; ui.focus = '[data-capture] input'; render(); },
+  filter(id) { ui.taskFilter = id; render(); },
+  'show-done'() { ui.showDone = !ui.showDone; render(); },
+  'new-project'() {
+    const p = store.add('projects', { name: '', emoji: '✳️', color: 'sage', description: '', status: 'active' });
+    ui.focus = '.h1-input';
+    location.hash = `#/project/${p.id}`;
+  },
+  'new-note'(arg) {
+    const [kind, projectId] = arg.split(':');
+    const n = store.add('notes', { kind, title: '', body: '', projectId: projectId || null, tags: [] });
+    ui.focus = '.h1-input';
+    location.hash = `#/note/${n.id}`;
+  },
+  color(arg) { const [id, c] = arg.split(':'); store.patch('projects', id, { color: c }); },
+  rate(arg) {
+    const [id, r] = arg.split(':');
+    const n = store.get('notes', id);
+    store.patch('notes', id, { rating: n.rating === +r ? 0 : +r });
+  },
+  'del-note'(id) { if (confirm('Delete this note?')) { store.remove('notes', id); location.hash = '#/notes'; } },
+  'del-project'(id) {
+    if (!confirm('Delete this project? Its tasks and notes are kept, just unlinked.')) return;
+    store.all('tasks').filter((t) => t.projectId === id).forEach((t) => store.patch('tasks', t.id, { projectId: null }, true));
+    store.all('notes').filter((n) => n.projectId === id).forEach((n) => store.patch('notes', n.id, { projectId: null }, true));
+    store.remove('projects', id);
+    location.hash = '#/projects';
+  },
+  settings() { ui.signin.error = ''; setDlg.innerHTML = settingsHTML(); setDlg.showModal(); },
+  'close-settings'() { setDlg.close(); },
+  'set-theme'(t) { store.setting('theme', t); applyTheme(); refreshSettings(); },
+  'sync-now'() { sync.syncNow(); },
+  async 'sign-out'() { if (confirm('Sign out? Everything stays on this device.')) await sync.signOut(); },
+  'signin-back'() { ui.signin = { step: 'email', error: '' }; refreshSettings(); },
+  export() {
+    const blob = new Blob([store.exportJSON()], { type: 'application/json' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `logbook-${todayStr()}.json`;
+    a.click();
+    URL.revokeObjectURL(a.href);
+  },
+  import() { $('#importFile').click(); },
+  search: openSearch,
+};
+
+document.addEventListener('click', (e) => {
+  const a = e.target.closest('[data-action]');
+  if (a) { e.preventDefault(); actions[a.dataset.action]?.(a.dataset.id, a); return; }
+  // click-to-edit prose
+  const ed = e.target.closest('.prose[data-edit]');
+  if (ed && !e.target.closest('a')) startEdit(ed);
+});
+
+function startEdit(el) {
+  const [coll, id, field] = el.dataset.edit.split(':');
+  const rec = store.get(coll, id);
+  const ta = document.createElement('textarea');
+  ta.className = 'prose-edit';
+  ta.value = rec[field] || '';
+  ta.placeholder = el.dataset.placeholder;
+  ta.dataset.bind = el.dataset.edit;
+  el.replaceWith(ta);
+  autosize(ta);
+  ta.focus();
+  ta.addEventListener('blur', () => {
+    el.innerHTML = md(store.get(coll, id)?.[field]);
+    ta.replaceWith(el);
+  }, { once: true });
+}
+
+const LIVE = (el) => el.tagName === 'TEXTAREA' || (el.tagName === 'INPUT' && !['date', 'checkbox'].includes(el.type));
+document.addEventListener('input', (e) => {
+  const el = e.target;
+  if (el.tagName === 'TEXTAREA') autosize(el);
+  if (el.classList.contains('write-area')) {
+    document.body.classList.add('typing');
+    $('#wc').textContent = words(el.value);
+  }
+  if (el.dataset.day) return store.setDay(el.dataset.day, el.value);
+  const b = el.dataset.bind;
+  if (!b || !LIVE(el)) return;
+  const [coll, id, field] = b.split(':');
+  let changes = { [field]: el.value };
+  if (field === 'tags') changes.tags = el.value.split(',').map((s) => s.trim()).filter(Boolean);
+  if (field === 'repeat') {
+    const n = parseInt(el.value, 10);
+    changes.repeat = n > 0 ? Math.min(n, 365) : null;
+    // A repeating task needs a start date; default to today.
+    if (changes.repeat && !store.get(coll, id)?.due) {
+      changes.due = todayStr();
+      const dateInput = el.closest('form')?.querySelector('input[type=date]');
+      if (dateInput) dateInput.value = changes.due;
+    }
+  }
+  store.patch(coll, id, changes, true);
+  if (coll === 'projects') renderSidebar();
+});
+
+document.addEventListener('change', (e) => {
+  const el = e.target, b = el.dataset.bind;
+  if (!b || LIVE(el)) return;
+  const [coll, id, field] = b.split(':');
+  store.patch(coll, id, { [field]: el.value || null });
+});
+
+document.addEventListener('keydown', (e) => {
+  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); openSearch(); }
+  if (e.key === 'Enter' && e.target.classList?.contains('task-title')) e.target.blur();
+  if (e.key === 'Escape' && e.target.classList?.contains('prose-edit')) e.target.blur();
+  if (e.key === 'Escape' && document.body.classList.contains('focus-mode') && !$('dialog[open]')) location.hash = ui.backHash;
+});
+// Writing space: the header fades while you type and returns when you move the pointer.
+['mousemove', 'touchstart'].forEach((ev) => document.addEventListener(ev, () => document.body.classList.remove('typing'), { passive: true }));
+
+document.addEventListener('submit', (e) => {
+  const sf = e.target.closest('[data-signin]');
+  if (sf) { e.preventDefault(); handleSignin(sf); return; }
+  const f = e.target.closest('[data-capture]');
+  if (!f) return;
+  e.preventDefault();
+  const text = f.text.value.trim();
+  if (!text) return;
+  const { kind, project, due } = f.dataset;
+  if (kind === 'task') {
+    const { title, repeat } = parseRepeat(text);
+    store.add('tasks', { title, done: false, projectId: project || null, due: due || (repeat ? todayStr() : null), notes: '', repeat });
+    if (repeat) toast(`Repeats ${repeatLabel(repeat)}`);
+    ui.focus = '[data-capture] input';
+    render();
+  } else {
+    const n = store.add('notes', { kind, title: text, body: '', projectId: project || null, tags: [], ...(kind === 'book' ? { bookStatus: 'want', author: '', rating: 0 } : {}) });
+    location.hash = `#/note/${n.id}`;
+  }
+});
+
+$('#importFile').addEventListener('change', async (e) => {
+  const file = e.target.files[0];
+  if (!file) return;
+  if (!confirm('Replace everything here with this backup?')) return;
+  try { store.importJSON(await file.text()); toast('Backup restored'); } catch (err) { alert(err.message); }
+  e.target.value = '';
+});
+
+// ── Search ───────────────────────────────────────────────────
+const sDlg = $('#searchDialog'), sIn = $('#searchInput'), sRes = $('#searchResults');
+function openSearch() { sIn.value = ''; sRes.innerHTML = ''; sDlg.showModal(); sIn.focus(); }
+sDlg.addEventListener('click', (e) => { if (e.target === sDlg) sDlg.close(); if (e.target.closest('a')) sDlg.close(); });
+sIn.addEventListener('input', () => {
+  const q = sIn.value.trim().toLowerCase();
+  if (!q) { sRes.innerHTML = ''; return; }
+  const hit = (...s) => s.some((x) => String(x || '').toLowerCase().includes(q));
+  const r = [];
+  store.all('projects').forEach((p) => hit(p.name, p.description) && r.push([`#/project/${p.id}`, 'projects', p.name, 'Project']));
+  store.all('notes').forEach((n) => hit(n.title, n.body, n.author, (n.tags || []).join(' ')) && r.push([`#/note/${n.id}`, KINDS[n.kind]?.icon || 'notes', n.title || 'Untitled', KINDS[n.kind]?.label]));
+  store.all('tasks').forEach((t) => hit(t.title, t.notes) && r.push([t.projectId ? `#/project/${t.projectId}` : '#/tasks', 'tasks', t.title, t.done ? 'Done' : 'Task']));
+  Object.entries(store.data.days).forEach(([d, v]) => hit(v.body) && r.push([d === todayStr() ? '#/today' : `#/day/${d}`, 'journal', fmt(d, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' }), plain(v.body, 40)]));
+  sRes.innerHTML = r.slice(0, 30).map(([h, i, t, s], k) => `<li><a href="${h}" class="${k ? '' : 'sel'}">${icon(i)}<span class="t">${esc(t)}</span><small>${esc(s)}</small></a></li>`).join('')
+    || '<li class="empty" style="padding:10px 12px">Nothing found</li>';
+});
+sIn.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') { const a = $('a.sel', sRes); if (a) { location.hash = a.getAttribute('href'); sDlg.close(); } }
+});
+
+// ── Settings & sync ──────────────────────────────────────────
+const setDlg = $('#settingsDialog');
+setDlg.addEventListener('click', (e) => { if (e.target === setDlg) setDlg.close(); });
+
+const timeAgo = (ts) => {
+  const s = (Date.now() - ts) / 1000;
+  return s < 60 ? 'just now' : s < 3600 ? `${Math.floor(s / 60)} min ago` : `at ${new Date(ts).toLocaleTimeString(LOCALE, { hour: '2-digit', minute: '2-digit' })}`;
+};
+
+function syncState() {
+  if (!sync.configured) return ['local', 'Saved on this device'];
+  return ({
+    'signed-out': ['local', 'Sign in to sync'], syncing: ['busy', 'Syncing…'], idle: ['ok', 'Synced'],
+    offline: ['warn', 'Offline · saved here'], error: ['err', 'Sync problem'],
+  })[sync.status] || ['busy', 'Connecting…'];
+}
+
+function settingsHTML() {
+  const [, label] = syncState();
+  let body;
+  if (!sync.configured) {
+    body = '<p class="subtle">Sync isn’t set up yet. Add your Supabase URL and key to <code>config.js</code> (see the README). Until then everything is saved on this device.</p>';
+  } else if (sync.user) {
+    body = `<p>Signed in as <strong>${esc(sync.user.email)}</strong></p>
+      <p class="subtle">${label}${sync.lastSynced ? ` · last synced ${timeAgo(sync.lastSynced)}` : ''}</p>
+      ${sync.status === 'error' ? `<p class="err">${esc(sync.error)}</p>` : ''}
+      <div class="row"><button class="btn" data-action="sync-now">Sync now</button><button class="btn" data-action="sign-out">Sign out</button></div>`;
+  } else if (ui.signin.step === 'code') {
+    body = `<p class="subtle">A sign-in code is on its way to <strong>${esc(ui.signin.email)}</strong>. Enter it here.</p>
+      <form class="inline-form" data-signin="code"><input name="code" inputmode="numeric" autocomplete="one-time-code" placeholder="Code from the email" maxlength="10" required><button class="btn primary">Sign in</button></form>
+      <button class="link-btn" data-action="signin-back">Use a different email</button>`;
+  } else {
+    body = `<p class="subtle">Sign in with your email to keep your laptop and phone in sync.</p>
+      <form class="inline-form" data-signin="email"><input name="email" type="email" autocomplete="email" placeholder="Your email" value="${esc(localStorage.getItem('logbook:email') || '')}" required><button class="btn primary">Send code</button></form>`;
+  }
+  if (ui.signin.error && !sync.user) body += `<p class="err">${esc(ui.signin.error)}</p>`;
+  const theme = store.setting('theme');
+  return `<div class="sheet settings">
+    <div class="sheet-head"><h3>Settings</h3><button class="icon-btn" data-action="close-settings" aria-label="Close">${icon('close')}</button></div>
+    <div class="set-block"><h2>Sync</h2>${body}</div>
+    <div class="set-block"><h2>Appearance</h2><div class="seg">${['auto', 'light', 'dark'].map((t) => `<button class="${theme === t ? 'on' : ''}" data-action="set-theme" data-id="${t}">${t[0].toUpperCase() + t.slice(1)}</button>`).join('')}</div></div>
+    <div class="set-block"><h2>Backup</h2><div class="row"><button class="btn" data-action="export">${icon('download')} Export</button><button class="btn" data-action="import">${icon('upload')} Import</button></div></div>
+  </div>`;
+}
+
+function refreshSettings() {
+  if (!setDlg.open) return;
+  setDlg.innerHTML = settingsHTML();
+  $('input[name=code]', setDlg)?.focus();
+}
+
+async function handleSignin(form) {
+  const btn = $('button', form);
+  btn.disabled = true;
+  ui.signin.error = '';
+  try {
+    if (form.dataset.signin === 'email') {
+      const email = form.email.value.trim();
+      await sync.sendCode(email);
+      localStorage.setItem('logbook:email', email);
+      ui.signin = { step: 'code', email, error: '' };
+    } else {
+      await sync.verifyCode(ui.signin.email, form.code.value.trim());
+      ui.signin = { step: 'email', error: '' };
+      toast('Signed in · syncing');
+    }
+  } catch (err) {
+    ui.signin.error = err.message || 'Something went wrong';
+  }
+  refreshSettings();
+}
+
+function onSyncChange() {
+  const [state, label] = syncState();
+  document.documentElement.dataset.sync = state;
+  $$('.sync-label').forEach((el) => { el.textContent = label; });
+  if (!setDlg.contains(document.activeElement) || !document.activeElement.matches('input')) refreshSettings();
+}
+
+// ── Boot ─────────────────────────────────────────────────────
+function applyTheme() {
+  const t = store.setting('theme');
+  if (t === 'auto') document.documentElement.removeAttribute('data-theme');
+  else document.documentElement.dataset.theme = t;
+}
+$$('[data-icon]').forEach((el) => { el.outerHTML = icon(el.dataset.icon); });
+applyTheme();
+store.subscribe(onStoreChange);
+window.addEventListener('hashchange', () => { ui.showDone = false; render(); window.scrollTo(0, 0); });
+render();
+sync.on(onSyncChange);
+onSyncChange();
+sync.init();
+
+if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
+  navigator.serviceWorker.register('sw.js').catch(() => {});
+}

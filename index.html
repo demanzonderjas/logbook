@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="robots" content="noindex, nofollow, noarchive, nosnippet, noimageindex, notranslate">
+  <meta name="theme-color" content="#f5f2ea" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#1b1c1a" media="(prefers-color-scheme: dark)">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Logbook">
+  <title>Logbook</title>
+  <link rel="manifest" href="manifest.json">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="app">
+    <aside class="sidebar">
+      <a class="brand" href="#/today"><span class="mark"><span data-icon="leaf"></span></span>Logbook</a>
+
+      <button class="search-trigger" data-action="search">
+        <span data-icon="search"></span><span>Search</span><kbd>⌘K</kbd>
+      </button>
+
+      <nav class="nav">
+        <a href="#/today" data-nav="today"><span data-icon="today"></span>Today</a>
+        <a href="#/tasks" data-nav="tasks"><span data-icon="tasks"></span>Tasks<span class="count" id="openCount"></span></a>
+        <a href="#/projects" data-nav="projects"><span data-icon="projects"></span>Projects</a>
+        <a href="#/notes" data-nav="notes"><span data-icon="notes"></span>Notes</a>
+        <a href="#/journal" data-nav="journal"><span data-icon="journal"></span>Journal</a>
+      </nav>
+
+      <div class="side-section">
+        <div class="side-label">Projects <button class="icon-btn tiny" data-action="new-project" title="New project"><span data-icon="plus"></span></button></div>
+        <div id="sideProjects"></div>
+      </div>
+
+      <div class="side-foot">
+        <button class="sync-pill" data-action="settings"><span class="sync-dot"></span><span class="sync-label">Saved on this device</span></button>
+        <button class="icon-btn" data-action="settings" title="Settings"><span data-icon="sliders"></span></button>
+      </div>
+    </aside>
+
+    <main id="main"></main>
+  </div>
+
+  <nav class="tabbar">
+    <a href="#/today" data-nav="today"><span data-icon="today"></span>Today</a>
+    <a href="#/tasks" data-nav="tasks"><span data-icon="tasks"></span>Tasks</a>
+    <a href="#/projects" data-nav="projects"><span data-icon="projects"></span>Projects</a>
+    <a href="#/notes" data-nav="notes"><span data-icon="notes"></span>Notes</a>
+    <a href="#/journal" data-nav="journal"><span data-icon="journal"></span>Journal</a>
+  </nav>
+  <button class="fab-settings" data-action="settings" aria-label="Settings and sync"><span data-icon="sliders"></span><span class="sync-dot"></span></button>
+  <button class="fab-search" data-action="search" aria-label="Search"><span data-icon="search"></span></button>
+
+  <dialog id="taskDialog"></dialog>
+  <dialog id="settingsDialog"></dialog>
+  <dialog id="searchDialog">
+    <div class="search-box">
+      <span data-icon="search"></span>
+      <input id="searchInput" placeholder="Search tasks, notes, books, days…" autocomplete="off">
+    </div>
+    <ul id="searchResults"></ul>
+  </dialog>
+  <input type="file" id="importFile" accept="application/json" hidden>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>

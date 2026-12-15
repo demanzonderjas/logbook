@@ -1,0 +1,9 @@
+{
+  "name": "Logbook",
+  "short_name": "Logbook",
+  "start_url": "./#/today",
+  "display": "standalone",
+  "background_color": "#f5f2ea",
+  "theme_color": "#f5f2ea",
+  "icons": [{ "src": "icon.svg", "sizes": "any", "type": "image/svg+xml" }]
+}
