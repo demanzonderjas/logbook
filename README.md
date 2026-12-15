@@ -21,16 +21,14 @@ Then open http://localhost:5173.
 
 The Supabase database was created through the **Vercel Marketplace** (Supabase Free Plan) and is connected to the Vercel project. The table, row-level security and live updates come from [`supabase/schema.sql`](supabase/schema.sql), and [`config.js`](config.js) holds the public project URL and publishable key. Open the Supabase dashboard with `vercel integration open supabase logbook`.
 
-Remaining settings in the Supabase dashboard:
+Remaining steps:
 
-1. **Let the email contain a code:** *Authentication → Emails → Templates*. In both **Magic Link** and **Confirm signup**, add a line such as:
-   ```
-   <p>Your code: <strong>{{ .Token }}</strong></p>
-   ```
-   (A code works inside the iPhone Home Screen app, where a link would open Safari instead.)
-2. **Allow your web addresses:** *Authentication → URL Configuration*. Set *Site URL* to `https://logbook.puzzel.org` and add `http://localhost:5173` under *Redirect URLs*.
-3. **Sign in:** open the app → *Settings* (sliders icon) → enter your email → type the code.
-4. **Keep it yours:** after you have signed in on your devices, turn off *Authentication → Sign In / Providers → Allow new users to sign up*.
+1. **Allow your web address:** in the Supabase dashboard, *Authentication → URL Configuration*. Set *Site URL* to `https://logbook.puzzel.org` and add `http://localhost:5173` under *Redirect URLs*.
+2. **Create your account (once):** open the app → *Settings* (sliders icon) → *First time here? Create your account*. Supabase emails a confirmation link; tap it on any device.
+3. **Sign in on each device** with your email and password (iCloud Keychain can remember it).
+4. **Keep it yours:** after your account exists, turn off *Authentication → Sign In / Providers → Allow new users to sign up*.
+
+Sign-in uses email + password, so it works with Supabase's default emails (editing email templates needs custom SMTP) and inside the iPhone Home Screen app.
 
 ## Deploy
 

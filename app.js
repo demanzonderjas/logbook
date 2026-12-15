@@ -99,7 +99,7 @@ const PROMPTS = ['Start anywhere.', 'What’s on your mind?', 'What are you noti
   'What felt good today?', 'What are you curious about right now?', 'Write it out. Only you will read this.'];
 const promptFor = (date) => PROMPTS[Math.floor(asDate(date).getTime() / 864e5) % PROMPTS.length];
 
-const ui = { capture: 'task', taskFilter: 'all', showDone: false, focus: null, backHash: '#/journal', pending: false, signin: { step: 'email', error: '' } };
+const ui = { capture: 'task', taskFilter: 'all', showDone: false, focus: null, backHash: '#/journal', pending: false, signin: { mode: 'signin', email: '', error: '', notice: '' } };
 
 // ── Pieces ───────────────────────────────────────────────────
 const projChip = (p) => p ? `<a class="chip proj" href="#/project/${p.id}" style="--c:${color(p.color)}">${esc(p.name)}</a>` : '';
@@ -459,12 +459,12 @@ const actions = {
     store.remove('projects', id);
     location.hash = '#/projects';
   },
-  settings() { ui.signin.error = ''; setDlg.innerHTML = settingsHTML(); setDlg.showModal(); },
+  settings() { ui.signin.error = ''; ui.signin.notice = ''; setDlg.innerHTML = settingsHTML(); setDlg.showModal(); },
   'close-settings'() { setDlg.close(); },
   'set-theme'(t) { store.setting('theme', t); applyTheme(); refreshSettings(); },
   'sync-now'() { sync.syncNow(); },
   async 'sign-out'() { if (confirm('Sign out? Everything stays on this device.')) await sync.signOut(); },
-  'signin-back'() { ui.signin = { step: 'email', error: '' }; refreshSettings(); },
+  'signin-mode'(mode) { ui.signin = { ...ui.signin, mode, error: '', notice: '' }; refreshSettings(); },
   export() {
     const blob = new Blob([store.exportJSON()], { type: 'application/json' });
     const a = document.createElement('a');
@@ -622,13 +622,18 @@ function settingsHTML() {
       <p class="subtle">${label}${sync.lastSynced ? ` · last synced ${timeAgo(sync.lastSynced)}` : ''}</p>
       ${sync.status === 'error' ? `<p class="err">${esc(sync.error)}</p>` : ''}
       <div class="row"><button class="btn" data-action="sync-now">Sync now</button><button class="btn" data-action="sign-out">Sign out</button></div>`;
-  } else if (ui.signin.step === 'code') {
-    body = `<p class="subtle">A sign-in code is on its way to <strong>${esc(ui.signin.email)}</strong>. Enter it here.</p>
-      <form class="inline-form" data-signin="code"><input name="code" inputmode="numeric" autocomplete="one-time-code" placeholder="Code from the email" maxlength="10" required><button class="btn primary">Sign in</button></form>
-      <button class="link-btn" data-action="signin-back">Use a different email</button>`;
   } else {
-    body = `<p class="subtle">Sign in with your email to keep your laptop and phone in sync.</p>
-      <form class="inline-form" data-signin="email"><input name="email" type="email" autocomplete="email" placeholder="Your email" value="${esc(localStorage.getItem('logbook:email') || '')}" required><button class="btn primary">Send code</button></form>`;
+    const up = ui.signin.mode === 'signup';
+    const email = ui.signin.email || localStorage.getItem('logbook:email') || '';
+    body = `${ui.signin.notice ? `<p class="notice">${esc(ui.signin.notice)}</p>` : `<p class="subtle">${up
+        ? 'Create your account once. After that, sign in with it on each device.'
+        : 'Sign in to keep your laptop and phone in sync.'}</p>`}
+      <form class="stack-form" data-signin>
+        <input name="email" type="email" autocomplete="username" placeholder="Email" value="${esc(email)}" required>
+        <input name="password" type="password" autocomplete="${up ? 'new-password' : 'current-password'}" placeholder="${up ? 'Choose a password (8+ characters)' : 'Password'}" minlength="${up ? 8 : 1}" required>
+        <button class="btn primary">${up ? 'Create account' : 'Sign in'}</button>
+      </form>
+      <button class="link-btn" data-action="signin-mode" data-id="${up ? 'signin' : 'signup'}">${up ? 'I already have an account' : 'First time here? Create your account'}</button>`;
   }
   if (ui.signin.error && !sync.user) body += `<p class="err">${esc(ui.signin.error)}</p>`;
   const theme = store.setting('theme');
@@ -643,26 +648,31 @@ function settingsHTML() {
 function refreshSettings() {
   if (!setDlg.open) return;
   setDlg.innerHTML = settingsHTML();
-  $('input[name=code]', setDlg)?.focus();
 }
 
+const friendlyAuthError = (msg = '') =>
+  /invalid login credentials/i.test(msg) ? 'That email and password don’t match.'
+  : /email not confirmed/i.test(msg) ? 'Please confirm your email first: tap the link in the email from Supabase, then sign in.'
+  : /rate limit/i.test(msg) ? 'Too many emails sent for now. Try again in a little while.'
+  : msg || 'Something went wrong.';
+
 async function handleSignin(form) {
-  const btn = $('button', form);
-  btn.disabled = true;
-  ui.signin.error = '';
+  $('button', form).disabled = true;
+  const email = form.email.value.trim();
+  const password = form.password.value;
+  ui.signin = { ...ui.signin, email, error: '', notice: '' };
+  localStorage.setItem('logbook:email', email);
   try {
-    if (form.dataset.signin === 'email') {
-      const email = form.email.value.trim();
-      await sync.sendCode(email);
-      localStorage.setItem('logbook:email', email);
-      ui.signin = { step: 'code', email, error: '' };
+    if (ui.signin.mode === 'signup') {
+      const { signedIn } = await sync.signUp(email, password);
+      if (!signedIn) ui.signin = { mode: 'signin', email, error: '', notice: 'Almost there. Open the email from Supabase and tap the confirmation link (on any device). Then sign in here.' };
     } else {
-      await sync.verifyCode(ui.signin.email, form.code.value.trim());
-      ui.signin = { step: 'email', error: '' };
+      await sync.signIn(email, password);
+      ui.signin = { mode: 'signin', email, error: '', notice: '' };
       toast('Signed in · syncing');
     }
   } catch (err) {
-    ui.signin.error = err.message || 'Something went wrong';
+    ui.signin.error = friendlyAuthError(err.message);
   }
   refreshSettings();
 }

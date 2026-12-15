@@ -322,3 +322,8 @@ body.typing .write-bar:hover { opacity: 1; }
   body.focus-mode main { padding: 0 22px; }
   .write-area { font-size: 18px; padding-top: 5vh; }
 }
+.stack-form { display: flex; flex-direction: column; gap: 8px; width: 100%; }
+.stack-form input { border: 1px solid var(--line); background: var(--bg); border-radius: 10px; padding: 9px 12px; outline: 0; }
+.stack-form input:focus { border-color: var(--accent); }
+.stack-form .btn { align-self: flex-start; }
+.notice { background: var(--accent-soft); color: var(--ink); padding: 10px 12px; border-radius: 10px; font-size: 14px; }

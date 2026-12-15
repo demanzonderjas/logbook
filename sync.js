@@ -1,8 +1,8 @@
 // ─────────────────────────────────────────────────────────────
 // Sync with Supabase
 //
-// • Sign in with an email code (works inside an iPhone Home Screen app,
-//   where magic links would open Safari instead).
+// • Sign in with email + password (works inside an iPhone Home Screen app,
+//   and needs no custom email templates).
 // • Local changes are pushed shortly after you make them.
 // • Changes from other devices arrive live (Realtime), and on every
 //   focus / reconnect / minute as a fallback.
@@ -58,6 +58,12 @@ export const sync = {
     });
     const { data } = await client.auth.getSession();
     if (!data.session) this.set({ status: 'signed-out' });
+    // Tidy the address after arriving from the confirmation email.
+    const here = new URL(location.href);
+    if (here.searchParams.has('code') || here.searchParams.has('error_description')) {
+      here.searchParams.delete('code'); here.searchParams.delete('error'); here.searchParams.delete('error_code'); here.searchParams.delete('error_description');
+      history.replaceState(null, '', here.pathname + here.search + here.hash);
+    }
 
     store.onDirty(() => this.schedule());
     window.addEventListener('online', () => this.syncNow());
@@ -110,16 +116,19 @@ export const sync = {
     return running;
   },
 
-  async sendCode(email) {
-    const { error } = await client.auth.signInWithOtp({
+  /** First time only. Supabase emails a confirmation link (any device or browser will do). */
+  async signUp(email, password) {
+    const { data, error } = await client.auth.signUp({
       email,
+      password,
       options: { emailRedirectTo: location.origin + location.pathname },
     });
     if (error) throw error;
+    return { signedIn: Boolean(data.session) };
   },
 
-  async verifyCode(email, token) {
-    const { error } = await client.auth.verifyOtp({ email, token, type: 'email' });
+  async signIn(email, password) {
+    const { error } = await client.auth.signInWithPassword({ email, password });
     if (error) throw error;
   },
 
