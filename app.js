@@ -1080,6 +1080,9 @@ function keepRoomBelow(ta) {
 }
 
 async function copyText(text) {
+  // In the iOS/Mac app, copy natively: the web clipboard API there can "succeed" without reaching the system clipboard.
+  const native = window.webkit?.messageHandlers?.copyText;
+  if (native) { native.postMessage(text); return true; }
   try { await navigator.clipboard.writeText(text); return true; } catch {}
   const ta = Object.assign(document.createElement('textarea'), { value: text });
   ta.style.cssText = 'position:fixed;opacity:0;pointer-events:none';

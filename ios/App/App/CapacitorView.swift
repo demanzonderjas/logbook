@@ -1,5 +1,6 @@
 import SwiftUI
 import Capacitor
+import WebKit
 
 public struct CapacitorView: UIViewControllerRepresentable {
     public func makeUIViewController(context: Context) -> CAPBridgeViewController {
@@ -34,6 +35,10 @@ final class LogbookBridgeViewController: CAPBridgeViewController {
     override func capacitorDidLoad() {
         super.capacitorDidLoad()
         if isOnMac { webView?.pageZoom = zoom }
+        // The web clipboard API doesn't reliably reach the system pasteboard from this
+        // web view (notably on a Mac), so the page copies through UIPasteboard instead:
+        // window.webkit.messageHandlers.copyText.postMessage(text)
+        webView?.configuration.userContentController.add(CopyTextHandler(), name: "copyText")
     }
 
     override var keyCommands: [UIKeyCommand]? {
@@ -49,4 +54,12 @@ final class LogbookBridgeViewController: CAPBridgeViewController {
     @objc private func zoomIn() { zoom += 0.1 }
     @objc private func zoomOut() { zoom -= 0.1 }
     @objc private func resetZoom() { zoom = Self.defaultZoom }
+}
+
+/// Receives text from the page and puts it on the system pasteboard.
+private final class CopyTextHandler: NSObject, WKScriptMessageHandler {
+    func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard let text = message.body as? String else { return }
+        UIPasteboard.general.string = text
+    }
 }
