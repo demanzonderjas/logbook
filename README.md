@@ -61,6 +61,8 @@ xcodebuild -exportArchive -archivePath build/Logbook.xcarchive \
   -exportOptionsPlist ExportOptions.plist -exportPath build/export -allowProvisioningUpdates
 ```
 
+[`scripts/release.sh`](scripts/release.sh) wraps these steps (`bump`, `sync`, `mac`, `testflight`, `web`). `mac` builds the iPad app for an Apple Silicon Mac ("Designed for iPad") and installs it as `/Applications/Logbook.app`; on a Mac the web view opens at 115% zoom (⌘+ / ⌘− / ⌘0 to change it).
+
 Without the app you can still open https://logbook.puzzel.org in Safari → *Share* → *Add to Home Screen* (no reminders there).
 
 ## Reminder push (server)
