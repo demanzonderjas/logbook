@@ -131,6 +131,29 @@ section { margin-bottom: 40px; }
 .capture:focus-within { border-color: var(--accent); }
 .capture > svg { color: var(--muted); }
 .capture input { flex: 1; border: 0; outline: 0; background: none; padding: 9px 0; font-size: 15px; }
+.capture { flex-wrap: wrap; }
+
+/* Smart task input: the recognised parts (#project, dates, times, repeats) light up behind the text you type. */
+.hl-wrap { position: relative; display: flex; flex: 1; min-width: 0; }
+.hl-wrap > input { position: relative; z-index: 1; flex: 1; min-width: 0; width: 100%; background: transparent !important; }
+.hl { position: absolute; inset: 0; z-index: 0; overflow: hidden; white-space: pre; color: transparent; pointer-events: none; border: 0; }
+.hl mark { color: transparent; border-radius: 5px; padding: 1px 0; box-shadow: 0 0 0 2px var(--hl-bg); background: var(--hl-bg); }
+.hl .hl-project { --hl-bg: var(--accent-soft); }
+.hl .hl-date, .hl .hl-time, .hl .hl-repeat { --hl-bg: color-mix(in srgb, #d9a441 24%, transparent); }
+.hl .hl-unknown { --hl-bg: transparent; text-decoration: underline wavy var(--warn); text-decoration-color: var(--warn); color: transparent; }
+.parse-preview { flex-basis: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0; padding: 0 0 6px; font-size: 12px; }
+.parse-preview[hidden], .parse-preview:empty { display: none; }
+.sheet .parse-preview { margin-top: -6px; padding: 0; }
+.parse-preview .chip { background: var(--surface-2); color: var(--ink-2); }
+.parse-preview .chip svg { width: 12px; height: 12px; }
+.parse-preview .pp-date, .parse-preview .pp-time, .parse-preview .pp-repeat { background: color-mix(in srgb, #d9a441 18%, var(--surface)); color: var(--ink); }
+.parse-preview .chip.proj { background: var(--accent-soft); color: var(--ink); }
+.parse-preview .pp-unknown { color: var(--warn); background: none; border: 1px dashed currentColor; }
+.parse-preview .suggest { cursor: pointer; border: 0; font: inherit; }
+.parse-preview .suggest.first { box-shadow: 0 0 0 1.5px var(--accent); }
+.parse-preview .pp-label { color: var(--muted); }
+.parse-preview .pp-key { color: var(--muted); font-size: 11px; border: 1px solid var(--line); border-radius: 5px; padding: 0 5px; }
+@media (hover: none) { .parse-preview .pp-key { display: none; } }
 .seg { display: flex; background: var(--surface-2); border-radius: 9px; padding: 2px; }
 .seg button { font-size: 13px; padding: 5px 10px; border-radius: 7px; color: var(--muted); }
 .seg button.on { background: var(--surface); color: var(--ink); box-shadow: 0 1px 2px rgba(0,0,0,.06); }
@@ -145,11 +168,39 @@ section { margin-bottom: 40px; }
 .check:hover svg { opacity: .4; color: var(--accent); }
 .task.done .check { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
 .task.done .check svg { opacity: 1; color: var(--accent-ink); }
+/* Completing a task: the check pops and draws its tick, a ring ripples out, then the row folds away. */
+.check { position: relative; }
+.task.completing .check { animation: check-pop .38s cubic-bezier(.3, 1.6, .5, 1); }
+.task.completing .check svg path { stroke-dasharray: 20; stroke-dashoffset: 20; animation: check-draw .28s .08s ease-out forwards; }
+.task.completing .check::after {
+  content: ""; position: absolute; inset: -2px; border-radius: inherit; border: 2px solid var(--accent);
+  animation: check-ring .5s ease-out forwards; pointer-events: none;
+}
+.task.completing .task-title { transition: color .3s ease; }
+.task.collapsing {
+  overflow: hidden; height: 0 !important; padding-top: 0; padding-bottom: 0; opacity: 0; transform: translateX(10px);
+  transition: height .26s ease, padding .26s ease, opacity .2s ease, transform .26s ease;
+}
+/* A newly added task drops into place and glows briefly. */
+@media (prefers-reduced-motion: no-preference) {
+  .task.entering { animation: task-in .34s cubic-bezier(.2, .9, .3, 1.15) var(--enter-at, 0s) backwards, task-glow 1.4s ease-out var(--enter-at, 0s); }
+  .task.entering .check { animation: check-in .4s cubic-bezier(.3, 1.6, .5, 1) calc(var(--enter-at, 0s) + 80ms) backwards; }
+}
+@keyframes task-in { from { opacity: 0; transform: translateY(-10px) scale(.98); } }
+@keyframes task-glow { from { background: var(--accent-soft); } }
+@keyframes check-in { from { transform: scale(.4); opacity: 0; } }
+@keyframes check-pop { 0% { transform: scale(.7); } 55% { transform: scale(1.18); } 100% { transform: scale(1); } }
+@keyframes check-draw { to { stroke-dashoffset: 0; } }
+@keyframes check-ring { from { transform: scale(1); opacity: .7; } to { transform: scale(2.1); opacity: 0; } }
 .task-title { flex: 1; min-width: 0; border: 0; outline: 0; background: none; padding: 2px 0; font-size: 15px; text-overflow: ellipsis; }
 .task.done .task-title { color: var(--muted); text-decoration: line-through; text-decoration-color: var(--line); }
 .task-meta { display: flex; gap: 6px; }
 .task .more { opacity: 0; width: 28px; height: 28px; }
 .task:hover .more, .task .more:focus { opacity: 1; }
+.task .copy { opacity: 0; width: 28px; height: 28px; }
+.task .copy svg { width: 16px; height: 16px; }
+.task:hover .copy, .task .copy:focus-visible { opacity: 1; }
+@media (hover: none) { .task .copy { display: none; } }
 .group-label { font-size: 13px; color: var(--muted); margin: 18px 0 4px; }
 .group-label.warn { color: var(--warn); }
 .empty { color: var(--muted); font: italic 16px var(--serif); padding: 10px 0; }
@@ -292,6 +343,7 @@ dialog[open] { animation: pop .18s ease; }
 .daylog-card .with-icon svg { width: 13px; height: 13px; }
 .daylog-card:hover .with-icon { color: var(--accent); }
 .repeat-input { display: flex; align-items: center; gap: 8px; color: var(--ink-2); font-size: 14px; }
+.repeat-input select { border: 1px solid var(--line); background: var(--bg); border-radius: 9px; padding: 6px 8px; outline: 0; color: inherit; }
 .repeat-input input { width: 64px; border: 1px solid var(--line); background: var(--bg); border-radius: 9px; padding: 6px 8px; outline: 0; }
 .hint { font-size: 12px; color: var(--muted); }
 
@@ -405,3 +457,61 @@ body.typing .write-bar:hover { opacity: 1; }
   .pp-log .pp-input { flex-basis: 100%; }
   .pp-date { flex: 1; width: auto; }
 }
+
+/* ── Progress page ─────────────────────────────────────────── */
+.progress-grid { grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); }
+.progress-card { cursor: pointer; gap: 10px; border-top: 3px solid var(--c, var(--line)); }
+.progress-card.done { opacity: .65; }
+.pc-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+.pc-head h3 { margin: 0; font-size: 16px; }
+.pc-value { display: flex; align-items: baseline; gap: 6px; color: var(--muted); font-size: 13px; }
+.pc-value strong { font: 500 28px var(--serif); color: var(--ink); font-variant-numeric: tabular-nums; }
+.pc-pct { margin-left: auto; color: var(--accent); font-weight: 500; }
+.progress-card .spark { height: 40px; }
+.progress-card .pc-empty { font-size: 13px; color: var(--muted); }
+.pc-foot { display: flex; align-items: center; gap: 8px; margin-top: auto; }
+.pc-foot small { margin: 0; }
+.pc-foot .log { margin-left: auto; }
+
+/* ── Appointments agenda: a week strip, then time-led rows per day ── */
+.week-strip { display: grid; grid-template-columns: repeat(7, 1fr); gap: 6px; margin: 4px 0 8px; }
+.ws-day { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 8px 0 7px; border-radius: 12px;
+  border: 1px solid var(--line); background: var(--surface); color: var(--ink-2); transition: background .15s, border-color .15s; }
+.ws-day:disabled { cursor: default; background: none; color: var(--muted); }
+.ws-day.has:hover { border-color: var(--accent); }
+.ws-day.today { border-color: var(--accent); }
+.ws-day.today .ws-n { color: var(--accent); }
+.ws-wd { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; }
+.ws-n { font: 600 18px/1.2 var(--serif); color: var(--ink); font-variant-numeric: tabular-nums; }
+.ws-day:disabled .ws-n { color: var(--muted); font-weight: 400; }
+.ws-dots { display: flex; gap: 3px; height: 5px; }
+.ws-dots i { width: 5px; height: 5px; border-radius: 50%; background: var(--accent); }
+
+.appt-day { scroll-margin-top: 16px; }
+.agenda .appt { align-items: center; gap: 12px; }
+.appt-time { width: 46px; flex: none; text-align: right; font: 600 15px var(--serif); font-variant-numeric: tabular-nums; color: var(--ink); }
+.appt-bar { width: 3px; align-self: stretch; min-height: 30px; border-radius: 2px; background: var(--c); flex: none; }
+.appt-body { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; }
+.appt.done .appt-time { color: var(--muted); font-weight: 400; }
+.appt.done .appt-bar { opacity: .4; }
+.agenda .appt .check { order: 3; }
+.agenda .appt .more { order: 4; }
+.appt-now { display: flex; align-items: center; gap: 8px; margin: 2px 0; font-size: 11px; color: var(--warn); font-variant-numeric: tabular-nums; }
+.appt-now span { width: 46px; text-align: right; }
+.appt-now::after { content: ""; flex: 1; height: 1px; background: var(--warn); opacity: .6; }
+@media (max-width: 760px) {
+  .week-strip { gap: 4px; }
+  .appt-body { flex-direction: column; align-items: flex-start; gap: 2px; }
+  .appt-body .task-meta:empty { display: none; }
+}
+/* Today: appointments as a single line of time pills. */
+.appt-pills { display: flex; flex-wrap: wrap; gap: 6px; }
+.appt-pill { display: inline-flex; align-items: baseline; gap: 8px; max-width: 100%; padding: 6px 12px; border-radius: 99px;
+  background: var(--surface); border: 1px solid var(--line); font-size: 14px; color: var(--ink-2); }
+.appt-pill b { font: 600 14px var(--serif); font-variant-numeric: tabular-nums; color: var(--ink); }
+.appt-pill span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.appt-pill:hover { border-color: var(--accent); }
+.appt-pill.next { border-color: var(--accent); background: var(--accent-soft); color: var(--ink); }
+.appt-pill.next b { color: var(--accent); }
+.appt-pill.past { opacity: .5; }
+.appt-pill.missed b { color: var(--warn); }

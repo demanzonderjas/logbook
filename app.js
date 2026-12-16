@@ -1,4 +1,4 @@
-import { store, todayStr, addDays } from './store.js';
+import { store, todayStr, addDays, addMonths, nextDue } from './store.js';
 import { sync } from './sync.js';
 import { initNotifications, pushActive } from './notify.js';
 
@@ -19,7 +19,8 @@ const color = (c) => COLORS[c] || COLORS.sage;
 const ICONS = {
   today: '<circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2.5 12h2M19.5 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
   tasks: '<circle cx="12" cy="12" r="9"/><path d="m8.5 12 2.5 2.5 4.5-5"/>',
-  calendar: '<rect x="3.5" y="5" width="17" height="15.5" rx="2.5"/><path d="M3.5 10h17M8 3v4M16 3v4"/><path d="M12 13.5V16l1.8 1.2"/>',
+  calendar: '<rect x="3.5" y="5" width="17" height="15.5" rx="2.5"/><path d="M3.5 10h17M8 3v4M16 3v4"/><path d="M8 14h.01M12 14h.01M16 14h.01M8 17.5h.01M12 17.5h.01"/>',
+  clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
   projects: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
   notes: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h4"/>',
   journal: '<path d="M2 5h6a4 4 0 0 1 4 4v11a3 3 0 0 0-3-3H2zM22 5h-6a4 4 0 0 0-4 4v11a3 3 0 0 1 3-3h7z"/>',
@@ -42,6 +43,8 @@ const ICONS = {
   expand: '<path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/>',
   bell: '<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.9 1.9 0 0 0 3.4 0"/>',
   close: '<path d="M6 6l12 12M18 6 6 18"/>',
+  progress: '<path d="m3.5 16.5 5.5-5.5 4 4 7.5-7.5"/><path d="M15 7.5h5.5V13"/>',
+  copy: '<rect x="8.5" y="8.5" width="12" height="12" rx="2.5"/><path d="M15.5 8.5V6a2.5 2.5 0 0 0-2.5-2.5H6A2.5 2.5 0 0 0 3.5 6v7A2.5 2.5 0 0 0 6 15.5h2.5"/>',
 };
 const icon = (n) => `<svg class="i" viewBox="0 0 24 24">${ICONS[n] || ''}</svg>`;
 
@@ -49,7 +52,52 @@ const KINDS = {
   note: { label: 'Note', plural: 'Notes', icon: 'notes' }, idea: { label: 'Idea', plural: 'Ideas', icon: 'idea' },
   book: { label: 'Book', plural: 'Books', icon: 'book' }, recipe: { label: 'Recipe', plural: 'Recipes', icon: 'recipe' },
 };
-const RECIPE_TEMPLATE = '## Ingredients\n- [ ] \n\n## Method\n1. ';
+const RECIPE_TEMPLATE = '## Ingredients\n- [ ] \n\n## From the pantry\n- [ ] \n\n## Method\n1. ';
+/** Staples you usually have at home (salt, oil, dried spices…), as opposed to what you need to buy. English and Dutch. */
+function isPantryItem(text) {
+  // "freshly ground pepper" / "vers gemalen peper" is still pantry pepper, not a fresh ingredient.
+  const t = ` ${String(text).toLowerCase().replace(/\[[ x]\]/g, '').replace(/\b(freshly|vers)\s*gemalen\b|\bfreshly\s+ground\b/g, 'ground')} `;
+  // Herbs, fresh or dried, count as pantry: they come from the garden or the windowsill, not the shop.
+  // Fresh basil is the exception and stays on the shopping list (dried basil is caught further down).
+  if (/\b(parsley|coriander|cilantro|mint|dill|chives|thyme|rosemary|sage|tarragon|chervil|peterselie|koriander|munt|dille|bieslook|tijm|rozemarijn|salie|dragon|kervel)\b/.test(t)) return true;
+  if (/\bsugar snap|\bcloves? (of )?garlic|\b(fresh|vers|verse|bunch|bos|sprigs?|takjes?|handful|handvol)\b/.test(t)) return false;
+  if (/\bin (olive |sunflower )?oil\b|\bop (olijf)?olie\b/.test(t)) return false; // tuna in oil, sun-dried tomatoes in oil
+  if (/\b(pepper|peper)\b/.test(t) && !/\b(bell|red|green|yellow|orange|sweet|scotch|jalape\w*|chil+i|rode|groene|gele|spaanse)\s+(pepper|peper)|\b(peppers|pepers)\b/.test(t)) return true;
+  return [
+    /\bsalt\b/, /zout\b/, /\b(olive|vegetable|sunflower|rapeseed|canola|sesame|coconut|cooking|neutral)?\s*oil\b/, /olie\b/,
+    /\bvinegar\b/, /azijn\b/, /\bsugar\b/, /suiker\b/, /\b(plain |all-purpose |self-raising )?flour\b/, /\bbloem\b/,
+    /\bbaking (powder|soda)\b/, /\bbicarbonate\b/, /\b(cornstarch|cornflour|maizena)\b/, /bakmeel\b/, /\bstock (cube|powder)\b/, /bouillon/,
+    /\bhoney\b/, /\bhoning\b/, /\b(mustard|mosterd)\b/, /\bwater\b/,
+    /\b(soy|soya|fish|worcestershire)\s*sauce\b/, /(soja|vis|oester|worcestershire)saus\b/, /\b(oyster sauce|ketjap|sambal|sriracha|tabasco|balsamico|balsamic|ketchup)\b/, /ketchup\b/,
+    /poeder\b/, /vlokken\b/, /\b(chil+i|red pepper) flakes\b/, /\bpowder\b/,
+    /\b(cumin|komijn|turmeric|kurkuma|nutmeg|nootmuskaat|garam masala|curry powder|kerrie|ras el hanout|cardamom|cloves|star anise|steranijs|allspice|piment|sumac|sumak|za'?atar)\b/,
+    /\b(cayenne|kardemom|kruidnagel)/, /kaneel|\bcinnamon\b/, /\b(smoked|sweet|hot|ground) paprika\b|^\s*\S*\s*(tsp|tl|theelepel)\b.*\bpaprika\b/,
+    /\b(ground|seeds?|gemalen)\b.*\b(coriander|koriander|ginger|gember|fennel|venkel|mustard|cumin)\b|\b(coriander|koriander|fennel|venkel|mustard|cumin|sesame|sesam)\s*(seeds?|zaad)\b|zaad\b/,
+    /\b(bay|laurel) lea(f|ves)\b|laurier/, /\boregano\b/, /\b(italian|mixed|provençal|provencal) herbs\b|\b(italiaanse|provençaalse|provencaalse) kruiden\b|\bherbes de provence\b/,
+    /\b(dried|gedroogde?)\s+(herbs|thyme|tijm|rosemary|rozemarijn|basil|basilicum|parsley|peterselie|dill|dille|mint|munt|sage|salie|chil+is?|kruiden)\b/, /\bvanilla (extract|essence)\b|vanille-?extract/,
+  ].some((re) => re.test(t));
+}
+/** Move pantry staples out of the Ingredients section into their own "From the pantry" section, so Ingredients reads as a shopping list. */
+function splitPantry(body) {
+  const lines = String(body || '').split('\n');
+  const head = (l) => (l.match(/^#+\s+(.*)/) || [])[1];
+  if (lines.some((l) => /^(from the )?pantry|voorraad/i.test(head(l) || ''))) return body;
+  const start = lines.findIndex((l) => /^(ingredi|benodigd)/i.test(head(l) || ''));
+  if (start < 0) return body;
+  let end = start + 1;
+  // Sub-headings ("For the sauce") stay inside the ingredients; method/notes end it.
+  while (end < lines.length && !(head(lines[end]) && /^(method|instruction|direction|step|stappen|prep|bereiding|werkwijze|notes?|notities|tips?|to serve|serving)/i.test(head(lines[end])))) end++;
+  const keep = [], pantry = [];
+  for (let i = start + 1; i < end; i++) {
+    const m = lines[i].match(/^\s*[-*]\s+(?:\[[ x]\]\s+)?(.*)/i);
+    if (m && m[1].trim() && isPantryItem(m[1])) pantry.push(/\[[ x]\]/i.test(lines[i]) ? lines[i].trim() : `- [ ] ${m[1]}`);
+    else keep.push(lines[i]);
+  }
+  if (!pantry.length) return body;
+  while (keep.length && !keep[keep.length - 1].trim()) keep.pop();
+  const dutch = /^(ingrediënten|benodigd)/i.test(head(lines[start]));
+  return [...lines.slice(0, start + 1), ...keep, '', dutch ? '## Uit de voorraadkast' : '## From the pantry', ...pantry, '', ...lines.slice(end)].join('\n').replace(/\n{3,}/g, '\n\n').trim();
+}
 /** Turn a pasted recipe (from Claude, a site, a message) into { title, body, serves, cookTime, source }. */
 function parseRecipe(text) {
   const clean = (s) => s.replace(/^#+\s*/, '').replace(/\*\*/g, '').replace(/[:：]\s*$/, '').trim();
@@ -69,8 +117,8 @@ function parseRecipe(text) {
   if (serves) { const i = lines.findIndex((l) => l.trim() === serves); if (i > -1 && i < 8) lines.splice(i, 1); } // card's lone servings number
   const title = clean(lines.shift() || '');
   // A short line that only carries servings/time is in the fields now; leave it out of the body.
-  const metaOnly = (l) => l.length < 90 && (serves || cookTime) && /\b(serves|servings|yield|porties|total|time|tijd|prep|cook)\b/i.test(l) && !/^\s*([-*•]|\d+[.)])\s/.test(l);
-  const HEAD = /^(?:#+\s*)?\**\s*(ingredients?|ingrediënten|benodigdheden|method|instructions?|directions?|steps|stappen|preparation|bereiding|bereidingswijze|werkwijze|notes?|notities|tips?|to serve|serving)\b.*$/i;
+  const metaOnly = (l) => l.length < 90 && (serves || cookTime) && /\b(serves|servings|yield|porties|personen|voor \d|total|time|tijd|prep|cook)\b/i.test(l) && !/^\s*([-*•]|\d+[.)])\s/.test(l);
+  const HEAD = /^(?:#+\s*)?\**\s*(ingredients?|ingrediënten|benodigdheden|method|instructions?|directions?|steps|stappen|preparation|bereiding|bereidingswijze|werkwijze|notes?|notities|tips?|to serve|serving|(?:from the )?pantry|voorraad\w*)\b.*$/i;
   let section = '';
   const out = [];
   for (let i = 0; i < lines.length; i++) {
@@ -78,7 +126,7 @@ function parseRecipe(text) {
     if (metaOnly(l)) continue;
     const h = t.match(HEAD);
     if ((h && t.length < 40) || /^#+\s/.test(t)) {
-      section = h && /^(ingredi|benodigd)/i.test(h[1]) ? 'ingredients' : h && /^(method|instruction|direction|step|stappen|prep|bereiding|werkwijze)/i.test(h[1]) ? 'steps' : '';
+      section = h && /^(ingredi|benodigd|from the pantry|pantry|voorraad)/i.test(h[1]) ? 'ingredients' : h && /^(method|instruction|direction|step|stappen|prep|bereiding|werkwijze)/i.test(h[1]) ? 'steps' : '';
       out.push('', `## ${clean(t)}`); continue;
     }
     if (!t) { out.push(''); continue; }
@@ -92,19 +140,19 @@ function parseRecipe(text) {
     }
     out.push(l);
   }
-  const body = out.join('\n').replace(/\n{3,}/g, '\n\n').trim();
+  const body = splitPantry(out.join('\n').replace(/\n{3,}/g, '\n\n').trim());
   return { title, body, serves, cookTime, source };
 }
 function addRecipe(text, projectId = null) {
   const r = parseRecipe(text);
-  const n = store.add('notes', { kind: 'recipe', title: r.title, body: r.body, serves: r.serves, cookTime: r.cookTime, source: r.source, projectId, tags: [] });
+  const n = store.add('notes', { kind: 'recipe', title: r.title, body: r.body, serves: r.serves, cookTime: r.cookTime, source: r.source, pantrySplit: true, projectId, tags: [] });
   if (!r.title) ui.focus = '.h1-input';
   location.hash = `#/note/${n.id}`;
 }
 function openRecipePaste() {
   taskDlg.innerHTML = `<form class="sheet" data-recipe-paste>
     <h3 class="sheet-title" style="margin:0">Paste a recipe</h3>
-    <textarea name="text" style="min-height:240px" placeholder="Paste the recipe text (Claude's Copy button works), a link, or both. The first line becomes the name; ingredients turn into a checklist."></textarea>
+    <textarea name="text" style="min-height:240px" placeholder="Paste the recipe text (Claude's Copy button works), a link, or both. It's saved and opened as soon as you paste. The first line becomes the name."></textarea>
     <div class="sheet-actions"><button type="button" class="btn" data-action="close-sheet">Cancel</button><button class="btn primary">Add recipe</button></div>
   </form>`;
   taskDlg.showModal();
@@ -155,32 +203,189 @@ function greeting() {
   return h < 6 ? 'Good night' : h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening';
 }
 
-const repeatLabel = (n) => n === 1 ? 'daily' : n === 7 ? 'weekly' : n % 7 === 0 ? `every ${n / 7} weeks` : `every ${n} days`;
+const repeatLabel = (n, months) => months ? (months === 1 ? 'monthly' : months === 3 ? 'quarterly' : months === 12 ? 'yearly' : `every ${months} months`)
+  : n === 1 ? 'daily' : n === 7 ? 'weekly' : n % 7 === 0 ? `every ${n / 7} weeks` : `every ${n} days`;
+/** Short form for a task row's chip. */
+const repeatShort = (t) => t.repeatMonths ? (t.repeatMonths === 1 ? 'monthly' : t.repeatMonths === 12 ? 'yearly' : `${t.repeatMonths}mo`)
+  : t.repeat === 1 ? 'daily' : t.repeat === 7 ? 'weekly' : t.repeat + 'd';
 
-/** "water the plants every 3 days" → { title: 'water the plants', repeat: 3 } */
-function parseRepeat(text) {
-  const m = text.match(/\s+(?:every\s+(\d+)\s+days?|every\s+day|daily|every\s+(\d+)\s+weeks?|every\s+week|weekly)\s*$/i);
-  if (!m) return { title: text, repeat: null };
-  const repeat = m[1] ? +m[1] : m[2] ? +m[2] * 7 : /week/i.test(m[0]) ? 7 : 1;
-  return { title: text.slice(0, m.index).trim() || text, repeat: repeat > 0 ? repeat : null };
+// ── Quick-add parsing: "Dentist #health next fri at 2pm every 2 weeks" ──
+const WEEKDAYS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
+const DAY_WORDS = {
+  sunday: 0, sun: 0, zondag: 0, monday: 1, mon: 1, maandag: 1, tuesday: 2, tue: 2, tues: 2, dinsdag: 2,
+  wednesday: 3, wed: 3, woensdag: 3, thursday: 4, thu: 4, thur: 4, thurs: 4, donderdag: 4,
+  friday: 5, fri: 5, vrijdag: 5, saturday: 6, sat: 6, zaterdag: 6,
+};
+const MONTH_WORDS = {
+  jan: 0, january: 0, januari: 0, feb: 1, february: 1, februari: 1, mar: 2, march: 2, maart: 2, mrt: 2,
+  apr: 3, april: 3, may: 4, mei: 4, jun: 5, june: 5, juni: 5, jul: 6, july: 6, juli: 6,
+  aug: 7, august: 7, augustus: 7, sep: 8, sept: 8, september: 8, oct: 9, october: 9, okt: 9, oktober: 9,
+  nov: 10, november: 10, dec: 11, december: 11,
+};
+const DAY_RE = Object.keys(DAY_WORDS).sort((a, b) => b.length - a.length).join('|');
+const MONTH_RE = Object.keys(MONTH_WORDS).sort((a, b) => b.length - a.length).join('|');
+const ymd = (y, m, d) => todayStr(new Date(y, m, d, 12));
+/** The next given weekday from today (today itself counts). */
+const nextWeekday = (wd, from = todayStr()) => addDays(from, (wd - asDate(from).getDay() + 7) % 7);
+/** Monday-based week: "next friday" is the Friday of next week. */
+const weekdayNextWeek = (wd) => {
+  const t = todayStr(), mondayNext = addDays(t, 7 - ((asDate(t).getDay() + 6) % 7));
+  return addDays(mondayNext, (wd + 6) % 7);
+};
+/** A day and month without a year means the next time that date comes round. */
+function dateFrom(day, month, year) {
+  if (!(month >= 0 && month < 12 && day >= 1 && day <= 31)) return null;
+  const t = todayStr();
+  if (year != null) { year = +year; if (year < 100) year += 2000; return ymd(year, month, day); }
+  const y = +t.slice(0, 4), s = ymd(y, month, day);
+  return s < t ? ymd(y + 1, month, day) : s;
+}
+const hhmm = (h, m = 0) => `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+
+/** Blank out one match, keeping every other character where it was so the spans still line up with the typed text. */
+const blank = (text, i, len) => text.slice(0, i) + ' '.repeat(len) + text.slice(i + len);
+let parseHits = null; // filled while parsing: [start, end, kind] in the original text
+function take(text, re, kind) {
+  const m = text.match(re);
+  if (!m) return [null, text];
+  const lead = m[0].length - m[0].trimStart().length;
+  parseHits?.push([m.index + lead - 1, m.index + m[0].length - 1, kind]);
+  return [m, blank(text, m.index, m[0].length)];
 }
 
-const WEEKDAYS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
-/** "Dentist tomorrow at 14:30 every 7 days" → title, due, time, repeat */
+/** "#side-project" / "#sideproject" / "#side" → that project. Exact names first, then a unique start of a name. */
+const tagKey = (s) => String(s || '').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
+const projectTag = (p) => String(p.name || '').trim().toLowerCase().replace(/\s+/g, '-').replace(/[^\p{L}\p{N}_-]/gu, '');
+function findProject(tag) {
+  const k = tagKey(tag);
+  if (!k) return null;
+  const ps = store.all('projects').filter((p) => p.name);
+  const exact = ps.filter((p) => tagKey(p.name) === k);
+  if (exact.length) return exact.find((p) => p.status === 'active') || exact[0];
+  const pre = ps.filter((p) => p.status !== 'done' && tagKey(p.name).startsWith(k));
+  return pre.length === 1 ? pre[0] : null;
+}
+const HASHTAG_RE = /(^|\s)#([\p{L}\p{N}_-]+)(?=\s|$)/u;
+
+/**
+ * Read a line like "call mum #family tomorrow 18:00" or "water plants every 3 days".
+ * Understands projects (#tag), dates (today, tomorrow, fri, next monday, in 3 days, next week,
+ * 24 dec, 24/12, 2027-01-05, end of month…), times (14:30, 3pm, at 9, noon) and repeats (daily, every 2 weeks, every monday).
+ * Returns the clean title plus whatever was found; parts not mentioned are null.
+ */
 function parseTask(text) {
-  let { title, repeat } = parseRepeat(text);
-  let due = null, time = null;
-  const tm = title.match(/(^|\s)(?:at\s+)?([01]?\d|2[0-3])[:.]([0-5]\d)(?=\s|$)/i);
-  if (tm) { time = `${tm[2].padStart(2, '0')}:${tm[3]}`; title = title.replace(tm[0], ' '); }
-  const dm = title.match(/(^|\s)(?:on\s+)?(today|tomorrow|sunday|monday|tuesday|wednesday|thursday|friday|saturday)(?=\s|$)/i);
-  if (dm) {
-    const w = dm[2].toLowerCase(), t = todayStr();
-    due = w === 'today' ? t : w === 'tomorrow' ? addDays(t, 1)
-      : addDays(t, (WEEKDAYS.indexOf(w) - new Date().getDay() + 7) % 7);
-    title = title.replace(dm[0], ' ');
+  const hits = parseHits = [];
+  let s = ` ${text} `, m, due = null, time = null, repeat = null, repeatMonths = null, project = null, unknownTag = null;
+  const B = '(?=[\\s,.!?]|$)'; // word end
+
+  // Project: the first #tag that names a project. An unknown tag stays in the title.
+  const tags = [...s.matchAll(new RegExp(HASHTAG_RE.source, 'gu'))];
+  for (const tm of tags) {
+    const p = findProject(tm[2]);
+    const at = tm.index + tm[1].length;
+    if (p) { project = p; hits.push([at - 1, at - 1 + tm[2].length + 1, 'project']); s = blank(s, tm.index, tm[0].length); break; }
+    if (!unknownTag) { unknownTag = tm[2]; hits.push([at - 1, at - 1 + tm[2].length + 1, 'unknown']); }
   }
-  title = title.replace(/\s+/g, ' ').trim() || text;
-  return { title, repeat, due, time };
+
+  // Repeat
+  [m, s] = take(s, new RegExp(`\\s(?:repeat\\s+)?every\\s+(${DAY_RE})${B}`, 'i'), 'repeat');
+  if (m) { repeat = 7; due = nextWeekday(DAY_WORDS[m[1].toLowerCase()]); }
+  if (!m) {
+    // Calendar repeats: every month, every 2 months, quarterly, yearly (and Dutch). "every month on the 15th" also plans the 15th.
+    [m, s] = take(s, /\s(?:repeat\s+)?(?:every\s+(\d+|other)\s+months?|(?:every|each)\s+month|monthly|elke\s+(\d+\s+)?maand(?:en)?|maandelijks|(?:every|each)\s+quarter|quarterly|per\s+kwartaal|(?:every|each)\s+year|yearly|annually|jaarlijks|elk\s+jaar)(?=[\s,.!?]|$)/i, 'repeat');
+    if (m) {
+      const w = m[0].toLowerCase();
+      repeatMonths = /quarter|kwartaal/.test(w) ? 3 : /year|annual|jaar/.test(w) ? 12 : m[1] === 'other' ? 2 : +(m[1] || m[2] || 1);
+      if (repeatMonths < 1 || repeatMonths > 24) repeatMonths = null;
+      repeat = repeatMonths ? Math.min(repeatMonths * 30, 365) : null;
+    }
+  }
+  if (!m) {
+    [m, s] = take(s, /\s(?:repeat\s+)?(?:every\s+(\d+|other)\s+(days?|weeks?)|every\s+(day|week)|each\s+(day|week)|(daily|weekly|fortnightly|dagelijks|wekelijks)|every\s+(fortnight)|elke\s+(dag|week))(?=[\s,.!?]|$)/i, 'repeat');
+    if (m) {
+      const n = m[1] === 'other' || /other/i.test(m[1] || '') ? 2 : +m[1] || 1;
+      const unit = (m[2] || m[3] || m[4] || m[5] || m[6] || m[7] || '').toLowerCase();
+      repeat = /fortnight/.test(unit) ? 14 : /wee?k/.test(unit) ? n * 7 : n;
+      if (repeat < 1 || repeat > 365) repeat = null;
+    }
+  }
+
+  // Time
+  [m, s] = take(s, /\s(?:at\s+|om\s+|@\s*)?(1[0-2]|0?[1-9])(?:[:.]([0-5]\d))?\s*(am|pm|a\.m\.|p\.m\.)(?=[\s,.!?]|$)/i, 'time');
+  if (m) { let h = +m[1] % 12; if (/p/i.test(m[3])) h += 12; time = hhmm(h, +(m[2] || 0)); }
+  if (!time) {
+    [m, s] = take(s, /\s(?:at\s+|om\s+|@\s*)?([01]?\d|2[0-3])[:.]([0-5]\d)(?:\s*(?:u|uur|h))?(?=[\s,.!?]|$)/i, 'time');
+    if (m) time = hhmm(+m[1], +m[2]);
+  }
+  if (!time) {
+    [m, s] = take(s, /\s(?:at|om|@)\s*([01]?\d|2[0-3])(?:\s*(?:u|uur|h|o'?clock))?(?=[\s,.!?]|$)/i, 'time');
+    // "at 3" in a to-do almost always means the afternoon.
+    if (m) { const h = +m[1]; time = hhmm(h >= 1 && h <= 6 ? h + 12 : h); }
+  }
+  if (!time) {
+    [m, s] = take(s, /\s([01]?\d|2[0-3])\s*(?:u|uur|o'?clock)(?=[\s,.!?]|$)/i, 'time');
+    if (m) time = hhmm(+m[1]);
+  }
+  if (!time) {
+    [m, s] = take(s, /\s(?:at\s+)?(noon|midday|midnight)(?=[\s,.!?]|$)/i, 'time');
+    if (m) time = /midnight/i.test(m[1]) ? '00:00' : '12:00';
+  }
+  if (!time) {
+    [m, s] = take(s, /\sin\s+(an?|\d+)\s+(hours?|hrs?|minutes?|mins?)(?=[\s,.!?]|$)/i, 'time');
+    if (m) {
+      const n = /^an?$/i.test(m[1]) ? 1 : +m[1], d = new Date(Date.now() + n * (/^h/i.test(m[2]) ? 36e5 : 6e4));
+      if (todayStr(d) === todayStr()) { time = hhmm(d.getHours(), d.getMinutes()); due = todayStr(); }
+    }
+  }
+
+  // Date
+  const t = todayStr(), year = +t.slice(0, 4);
+  const rules = [
+    [/\s(?:the\s+)?day\s+after\s+tomorrow(?=[\s,.!?]|$)|\sovermorgen(?=[\s,.!?]|$)/i, () => addDays(t, 2)],
+    [/\s(?:today|tonight|this\s+(?:evening|afternoon|morning)|vandaag|vanavond)(?=[\s,.!?]|$)/i, () => t],
+    [/\s(?:tomorrow|tmrw|tmr|tomorow|morgen)(?:\s+(?:morning|evening|afternoon|night))?(?=[\s,.!?]|$)/i, () => addDays(t, 1)],
+    [/\s(?:yesterday|gisteren)(?=[\s,.!?]|$)/i, () => addDays(t, -1)],
+    [/\sin\s+(an?|one|\d+)\s+(days?|weeks?|months?|years?|dagen|weken|maanden)(?=[\s,.!?]|$)/i, (m) => {
+      const n = /^(an?|one)$/i.test(m[1]) ? 1 : +m[1], u = m[2].toLowerCase();
+      return /^(day|dag)/.test(u) ? addDays(t, n) : /^(week|wek)/.test(u) ? addDays(t, n * 7) : /^(month|maand)/.test(u) ? addMonths(t, n) : addMonths(t, n * 12);
+    }],
+    [/\s(?:\d+|a|one)\s+(days?|weeks?)\s+from\s+now(?=[\s,.!?]|$)/i, (m) => addDays(t, (parseInt(m[0].trim(), 10) || 1) * (/week/i.test(m[1]) ? 7 : 1))],
+    [new RegExp(`\\s(?:next|volgende)\\s+(${DAY_RE})${B}`, 'i'), (m) => weekdayNextWeek(DAY_WORDS[m[1].toLowerCase()])],
+    [new RegExp(`\\s(?:this|on|op|deze)\\s+(${DAY_RE})${B}`, 'i'), (m) => nextWeekday(DAY_WORDS[m[1].toLowerCase()])],
+    // Bare "sat" / "sun" are too often real words ("sun cream"); they need "on", "this" or "next".
+    [new RegExp(`\\s(${DAY_RE.split('|').filter((w) => w !== 'sat' && w !== 'sun').join('|')})${B}`, 'i'), (m) => nextWeekday(DAY_WORDS[m[1].toLowerCase()])],
+    [/\s(?:next\s+weekend)(?=[\s,.!?]|$)/i, () => weekdayNextWeek(6)],
+    [/\s(?:this\s+|the\s+)?weekend(?=[\s,.!?]|$)/i, () => nextWeekday(6)],
+    [/\s(?:next\s+week|volgende\s+week)(?=[\s,.!?]|$)/i, () => weekdayNextWeek(1)],
+    [/\s(?:next\s+month|volgende\s+maand)(?=[\s,.!?]|$)/i, () => { const d = asDate(t); return ymd(d.getFullYear(), d.getMonth() + 1, 1); }],
+    [/\s(?:next\s+year|volgend\s+jaar)(?=[\s,.!?]|$)/i, () => ymd(year + 1, 0, 1)],
+    [/\s(?:(?:by\s+)?(?:the\s+)?end\s+of\s+(?:the\s+)?week|eow)(?=[\s,.!?]|$)/i, () => nextWeekday(5)],
+    [/\s(?:(?:by\s+)?(?:the\s+)?end\s+of\s+(?:the\s+)?month|eom)(?=[\s,.!?]|$)/i, () => { const d = asDate(t); return ymd(d.getFullYear(), d.getMonth() + 1, 0); }],
+    [/\s(?:on\s+)?(\d{4})-(\d{1,2})-(\d{1,2})(?=[\s,.!?]|$)/, (m) => ymd(+m[1], +m[2] - 1, +m[3])],
+    // 24 dec, 24th of December 2027, 1 mei
+    [new RegExp(`\\s(?:on\\s+|op\\s+)?(?:the\\s+)?(\\d{1,2})(?:st|nd|rd|th|e)?\\s+(?:of\\s+)?(${MONTH_RE})\\.?(?:,?\\s+(\\d{4}))?${B}`, 'i'), (m) => dateFrom(+m[1], MONTH_WORDS[m[2].toLowerCase()], m[3])],
+    // Dec 24, December 24th, 2027
+    [new RegExp(`\\s(?:on\\s+)?(${MONTH_RE})\\.?\\s+(\\d{1,2})(?:st|nd|rd|th)?(?:,?\\s+(\\d{4}))?${B}`, 'i'), (m) => dateFrom(+m[2], MONTH_WORDS[m[1].toLowerCase()], m[3])],
+    // 24/12, 24-12-2027 (day first)
+    [/\s(?:on\s+|op\s+)?(\d{1,2})[/-](\d{1,2})(?:[/-](\d{2}|\d{4}))?(?=[\s,.!?]|$)/, (m) => dateFrom(+m[1], +m[2] - 1, m[3])],
+    // "on the 24th": this month, or next month once it has passed
+    [/\s(?:on\s+)?the\s+(\d{1,2})(?:st|nd|rd|th)(?=[\s,.!?]|$)/i, (m) => { const d = asDate(t); const s1 = ymd(d.getFullYear(), d.getMonth(), +m[1]); return +m[1] > 31 ? null : s1 < t ? ymd(d.getFullYear(), d.getMonth() + 1, +m[1]) : s1; }],
+  ];
+  for (const [re, fn] of rules) {
+    const hit = s.match(re);
+    if (!hit) continue;
+    const d = fn(hit);
+    if (!d) continue;
+    due = d;
+    const lead = hit[0].length - hit[0].trimStart().length;
+    hits.push([hit.index + lead - 1, hit.index + hit[0].length - 1, 'date']);
+    s = blank(s, hit.index, hit[0].length);
+    break;
+  }
+
+  const title = s.replace(/\s+([,.!?])/g, '$1').replace(/\s+/g, ' ').replace(/^[\s,.-]+|[\s,-]+$/g, '').trim() || text.trim();
+  parseHits = null;
+  return { title, repeat, repeatMonths, due, time, project, unknownTag, hits: hits.sort((a, b) => a[0] - b[0]) };
 }
 
 // ── Progress tasks: a number you follow over time (accounts, indexed pages, kilometres…) ──
@@ -216,8 +421,10 @@ function parseProgress(text) {
   return { title: text, value: null, target: null };
 }
 function addProgress(text, project = '') {
-  const p = parseProgress(text);
-  const t = store.add('tasks', { title: p.title, done: false, projectId: project || null, due: null, time: null, remind: null, notes: '', repeat: null,
+  const pl = parseProgressLine(text);
+  const p = parseProgress(pl.rest || text);
+  const due = progressDue(pl, p.value != null ? todayStr() : null);
+  const t = store.add('tasks', { title: p.title, done: false, projectId: pl.project?.id || project || null, due, time: null, remind: null, notes: '', repeat: pl.repeat, repeatMonths: pl.repeatMonths || null,
     progress: { unit: '', target: p.target, log: p.value != null ? [{ d: todayStr(), v: p.value }] : [] } });
   openTask(t.id);
   $(p.value == null ? '.pp-input' : '[data-bind$=":progress.unit"]', taskDlg)?.focus();
@@ -254,37 +461,160 @@ const PROMPTS = ['Start anywhere.', 'What’s on your mind?', 'What are you noti
   'What felt good today?', 'What are you curious about right now?', 'Write it out. Only you will read this.'];
 const promptFor = (date) => PROMPTS[Math.floor(asDate(date).getTime() / 864e5) % PROMPTS.length];
 
-const ui = { capture: 'task', taskFilter: 'all', showDone: false, showLater: false, focus: null, backHash: '#/journal', pending: false, signin: { mode: 'signin', email: '', error: '', notice: '' } };
+const ui = { completing: new Set(), entered: new Map(), capture: 'task', taskFilter: 'all', showDone: false, showLater: false, focus: null, backHash: '#/journal', pending: false, signin: { mode: 'signin', email: '', error: '', notice: '' } };
 
 // ── Pieces ───────────────────────────────────────────────────
 const projChip = (p) => p ? `<a class="chip proj" href="#/project/${p.id}" style="--c:${color(p.color)}">${esc(p.name)}</a>` : '';
 
 function taskRow(t, { showProject = true } = {}) {
   const p = showProject && t.projectId && store.get('projects', t.projectId);
+  // A task mid-completion animation already looks done, so a re-render in between doesn't flicker it back.
+  if (ui.completing.has(t.id)) t = { ...t, done: true };
+  // Just created: slide it in. A re-render mid-animation picks it up where it was (negative delay), not from the start.
+  const now = Date.now();
+  if (now - (t.created || 0) < 1500 && !ui.entered.has(t.id)) ui.entered.set(t.id, now);
+  const age = ui.entered.has(t.id) ? now - ui.entered.get(t.id) : Infinity;
+  const enter = age < 1400 ? ' entering' : '';
+  const enterAt = enter && ` style="--enter-at:-${age}ms"`;
   const d = t.due && !t.done ? dueInfo(t.due) : null;
-  if (isProgress(t)) return `<li class="task is-progress ${t.done ? 'done' : ''}">
+  if (isProgress(t)) return `<li class="task is-progress ${t.done ? 'done' : ''}${enter}"${enterAt}>
     <button class="check" data-action="toggle" data-id="${t.id}" aria-label="Finish tracking" title="${t.done ? 'Track again' : 'Finish tracking'}">${icon('check')}</button>
     <input class="task-title" value="${esc(t.title)}" data-bind="tasks:${t.id}:title" aria-label="What you track">
     <span class="task-meta">${projChip(p)}${progressMeta(t)}${d ? `<span class="chip ${d.cls}" title="Next check-in">${d.label}</span>` : ''}</span>
     ${t.done ? '' : `<button class="icon-btn log" data-action="log-progress" data-id="${t.id}" aria-label="Log a value" title="Log a value">${icon('plus')}</button>`}
     <button class="icon-btn more" data-action="task-menu" data-id="${t.id}" aria-label="Details">${icon('more')}</button>
   </li>`;
-  return `<li class="task ${t.done ? 'done' : ''}">
+  return `<li class="task ${t.done ? 'done' : ''}${enter}"${enterAt}>
     <button class="check" data-action="toggle" data-id="${t.id}" aria-label="Complete">${icon('check')}</button>
     <input class="task-title" value="${esc(t.title)}" data-bind="tasks:${t.id}:title" aria-label="Task">
-    <span class="task-meta">${projChip(p)}${d ? `<span class="chip ${d.cls}">${d.label}${t.time ? ` · ${t.time}` : ''}${t.time && t.remind != null ? icon('bell') : ''}</span>` : ''}${t.repeat && !t.done ? `<span class="chip" title="Repeats ${repeatLabel(t.repeat)}">${icon('repeat')}${t.repeat === 1 ? 'daily' : t.repeat === 7 ? 'weekly' : t.repeat + 'd'}</span>` : ''}${t.notes ? `<span class="chip" title="Has notes">${icon('pen')}</span>` : ''}</span>
+    <span class="task-meta">${projChip(p)}${d ? `<span class="chip ${d.cls}">${d.label}${t.time ? ` · ${t.time}` : ''}${t.time && t.remind != null ? icon('bell') : ''}</span>` : ''}${t.repeat && !t.done ? `<span class="chip" title="Repeats ${repeatLabel(t.repeat, t.repeatMonths)}">${icon('repeat')}${repeatShort(t)}</span>` : ''}${t.notes ? `<span class="chip" title="Has notes">${icon('pen')}</span>` : ''}</span>
+    <button class="icon-btn copy" data-action="copy-task" data-id="${t.id}" aria-label="Copy text" title="Copy text">${icon('copy')}</button>
     <button class="icon-btn more" data-action="task-menu" data-id="${t.id}" aria-label="Details">${icon('more')}</button>
   </li>`;
 }
 const taskList = (ts, o) => ts.length ? `<ul class="tasks">${ts.map((t) => taskRow(t, o)).join('')}</ul>` : '';
 
+// ── Smart task input: highlights what it understood (#project, dates, times, repeats) while you type ──
+// The mirror's essential styles are inline: if an older styles.css is ever served with this app.js, it stays invisible instead of doubling the text.
+const smartInput = (attrs, kind = 'task') => `<span class="hl-wrap" style="position:relative;display:flex;flex:1;min-width:0"><span class="hl" aria-hidden="true" style="position:absolute;inset:0;overflow:hidden;white-space:pre;color:transparent;pointer-events:none"></span><input ${attrs} data-smart="${kind}" spellcheck="false" style="position:relative;flex:1;min-width:0;width:100%;background:transparent"></span>`;
+const HL_LABEL = { project: 'Project', date: 'Date', time: 'Time', repeat: 'Repeat', unknown: 'Not a project' };
+/** The #word the caret sits in, if any: for suggesting projects. */
+function tagAtCaret(input) {
+  const upto = input.value.slice(0, input.selectionStart ?? input.value.length);
+  const m = upto.match(/(?:^|\s)#([\p{L}\p{N}_-]*)$/u);
+  return m ? { q: m[1], start: upto.length - m[1].length - 1 } : null;
+}
+function tagSuggestions(q) {
+  const k = tagKey(q);
+  return store.all('projects').filter((p) => p.name && p.status !== 'done' && (!k || tagKey(p.name).includes(k)))
+    .sort((a, b) => (tagKey(b.name).startsWith(k) - tagKey(a.name).startsWith(k)) || (a.status === 'active' ? -1 : 1)).slice(0, 6);
+}
+function smartParse(input) {
+  const text = input.value;
+  return input.dataset.smart === 'progress' ? parseProgressLine(text) : parseTask(text);
+}
+/**
+ * A progress line takes a #project and a check-in repeat ("every week", "every monday"), but no dates or times:
+ * its numbers are readings, and "3/10" must not become 3 October. `rest` is the text without those parts.
+ */
+function parseProgressLine(text) {
+  const full = parseTask(text);
+  const hits = full.hits.filter((h) => ['project', 'unknown', 'repeat'].includes(h[2]));
+  let rest = text;
+  for (const [a, b, kind] of [...hits].reverse()) if (kind !== 'unknown') rest = rest.slice(0, a) + ' ' + rest.slice(b);
+  const rep = hits.find((h) => h[2] === 'repeat'), wd = rep && text.slice(rep[0], rep[1]).match(new RegExp(`(${DAY_RE})\\s*$`, 'i'));
+  return { project: full.project, unknownTag: full.unknownTag, repeat: full.repeat, repeatMonths: full.repeatMonths, weekday: wd ? DAY_WORDS[wd[1].toLowerCase()] : null,
+    rest: rest.replace(/\s+/g, ' ').trim(), hits };
+}
+/** When a progress task's next check-in falls: "every monday" → Monday; otherwise the interval after the last reading, or today. */
+function progressDue(pl, lastDay) {
+  if (!pl.repeat) return null;
+  const t = todayStr();
+  if (pl.weekday != null) { const d = nextWeekday(pl.weekday); return d === t && lastDay === t ? addDays(t, 7) : d; }
+  return lastDay ? nextDue(pl, lastDay) : t;
+}
+function updateSmart(input) {
+  const wrap = input.closest('.hl-wrap'), hl = wrap && $('.hl', wrap);
+  if (!hl) return;
+  const p = smartParse(input), text = input.value;
+  // Mirror the input's text with the recognised parts marked; the mirror sits under the (transparent-backed) input.
+  const cs = getComputedStyle(input);
+  hl.style.font = cs.font; hl.style.padding = cs.padding; hl.style.letterSpacing = cs.letterSpacing;
+  let html = '', at = 0;
+  for (const [a, b, kind] of p.hits || []) {
+    if (a < at) continue;
+    html += esc(text.slice(at, a)) + `<mark class="hl-${kind}">${esc(text.slice(a, b))}</mark>`;
+    at = b;
+  }
+  hl.innerHTML = html + esc(text.slice(at)) + ' ';
+  hl.scrollLeft = input.scrollLeft;
+  // What it understood, as chips under the input; while typing a #tag, project suggestions instead.
+  const box = input.closest('form')?.querySelector('.parse-preview');
+  if (!box) return;
+  const tag = document.activeElement === input && tagAtCaret(input);
+  const sugg = tag ? tagSuggestions(tag.q) : [];
+  if (tag && sugg.length) {
+    box.innerHTML = `<span class="pp-label">Project</span>` + sugg.map((x, i) =>
+      `<button type="button" class="chip proj suggest ${i === 0 ? 'first' : ''}" data-tag="${esc(projectTag(x))}" style="--c:${color(x.color)}">#${esc(projectTag(x))}</button>`).join('') + `<span class="pp-key">Tab</span>`;
+    box.hidden = false;
+    return;
+  }
+  const isTask = input.dataset.smart === 'task';
+  const chips = [
+    p.project && `<span class="chip proj" style="--c:${color(p.project.color)}">${esc(p.project.name)}</span>`,
+    isTask && p.due && `<span class="chip pp-date">${icon('calendar')}${dueInfo(p.due).label}${p.due > addDays(todayStr(), 6) || p.due < todayStr() ? '' : ` · ${fmt(p.due, { day: 'numeric', month: 'short' })}`}</span>`,
+    isTask && p.time && `<span class="chip pp-time">${icon('bell')}${p.time}</span>`,
+    p.repeat && `<span class="chip pp-repeat">${icon('repeat')}${isTask ? repeatLabel(p.repeat, p.repeatMonths) : `check in ${repeatLabel(p.repeat, p.repeatMonths)}`}</span>`,
+    p.unknownTag && `<span class="chip pp-unknown">#${esc(p.unknownTag)} isn't a project</span>`,
+  ].filter(Boolean);
+  box.innerHTML = chips.length ? chips.join('') : '';
+  box.hidden = !chips.length;
+}
+function acceptTag(input, tagText) {
+  const t = tagAtCaret(input);
+  if (!t) return;
+  const end = input.selectionStart, rest = input.value.slice(end).replace(/^[\p{L}\p{N}_-]*/u, '');
+  input.value = input.value.slice(0, t.start) + '#' + tagText + (rest.startsWith(' ') ? '' : ' ') + rest;
+  const pos = t.start + tagText.length + 2;
+  input.setSelectionRange(pos, pos);
+  input.focus();
+  input.dispatchEvent(new Event('input', { bubbles: true }));
+}
+document.addEventListener('input', (e) => { if (e.target.dataset?.smart) updateSmart(e.target); });
+['focusin', 'click', 'keyup'].forEach((ev) => document.addEventListener(ev, (e) => {
+  if (e.target.dataset?.smart && !(ev === 'keyup' && e.key.length === 1)) updateSmart(e.target);
+}));
+document.addEventListener('focusout', (e) => { if (e.target.dataset?.smart) setTimeout(() => document.activeElement !== e.target && updateSmart(e.target), 150); });
+document.addEventListener('scroll', (e) => { const hl = e.target.dataset?.smart && e.target.previousElementSibling; if (hl) hl.scrollLeft = e.target.scrollLeft; }, true);
+document.addEventListener('keydown', (e) => {
+  const input = e.target;
+  if (!input.dataset?.smart || e.key !== 'Tab' || e.shiftKey) return;
+  const first = input.closest('form')?.querySelector('.parse-preview .suggest.first');
+  if (first && tagAtCaret(input)) { e.preventDefault(); acceptTag(input, first.dataset.tag); }
+});
+// Progress cards act as buttons: Enter or Space opens them.
+document.addEventListener('keydown', (e) => {
+  const card = e.target.classList?.contains('progress-card') && e.target;
+  if (card && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); openTask(card.dataset.id); }
+});
+// pointerdown, not click: the input must keep focus (and its caret) while you pick.
+document.addEventListener('pointerdown', (e) => {
+  const b = e.target.closest?.('.parse-preview .suggest');
+  if (!b) return;
+  e.preventDefault();
+  const input = b.closest('form')?.querySelector('[data-smart]');
+  if (input) acceptTag(input, b.dataset.tag);
+});
+
 function capture({ project = '', due = '', kinds = ['task', 'note'], placeholder } = {}) {
   const k = kinds.includes(ui.capture) ? ui.capture : kinds[0];
-  const ph = placeholder || (k === 'task' ? 'Add a task…' : k === 'book' ? 'Book title…' : k === 'recipe' ? 'Recipe name…' : k === 'progress' ? 'What are you tracking? e.g. Indexed pages 1200/5000' : 'New note title…');
+  const ph = placeholder || (k === 'task' ? 'Add a task…' : k === 'book' ? 'Book title…' : k === 'recipe' ? 'Recipe name…' : k === 'progress' ? 'What are you tracking? e.g. Indexed pages 1200/5000 every week' : 'New note title…');
+  const smart = k === 'task' || k === 'progress';
   return `<form class="capture" data-capture data-project="${project}" data-due="${due}" data-kind="${k}">
     ${icon('plus')}
-    <input name="text" placeholder="${ph}" autocomplete="off" enterkeyhint="done">
+    ${smart ? smartInput(`name="text" placeholder="${ph}" autocomplete="off" enterkeyhint="done"`, k) : `<input name="text" placeholder="${ph}" autocomplete="off" enterkeyhint="done">`}
     ${kinds.length > 1 ? `<div class="seg">${kinds.map((x) => `<button type="button" class="${x === k ? 'on' : ''}" data-action="capture-kind" data-id="${x}">${x[0].toUpperCase() + x.slice(1)}</button>`).join('')}</div>` : ''}
+    ${smart ? '<div class="parse-preview" aria-live="polite"></div>' : ''}
   </form>`;
 }
 
@@ -306,9 +636,15 @@ const sortOpen = (a, b) => (a.due || '9999').localeCompare(b.due || '9999') || (
 /** Check-ins that are due first, then the rest by name. */
 const sortProgress = (a, b) => (a.due || '9999').localeCompare(b.due || '9999') || a.title.localeCompare(b.title);
 const openTasks = () => store.all('tasks').filter((t) => !t.done);
-/** Appointments (anything with a time), routines that skip days and anything planned
- *  for a later day live under Scheduled. Tasks keeps what's undated or due by today. */
-const isScheduled = (t) => !isProgress(t) && ((t.repeat ? t.repeat > 1 : !!t.time) || (!t.done && !!t.due && t.due > todayStr()));
+/** Anything with a time is an appointment: it has its own tab and its own section on Today. */
+const isAppointment = (t) => !isProgress(t) && !!t.time;
+/** Routines that skip days and anything planned for a later day live under Scheduled.
+ *  Tasks keeps what's undated or due by today. */
+const isScheduled = (t) => !isProgress(t) && !t.time && ((t.repeat || 0) > 1 || (!t.done && !!t.due && t.due > todayStr()));
+/** Which tab a task lives in, for toasts and search. */
+const homeOf = (t) => isProgress(t) ? 'Progress' : isAppointment(t) ? 'Appointments' : isScheduled(t) ? 'Scheduled' : 'Tasks';
+/** What the Tasks tab lists (and its sidebar count): its own open tasks, plus routines and check-ins due by today. */
+const onTasksList = (t) => !t.done && !isAppointment(t) && (homeOf(t) === 'Tasks' || (!!t.due && t.due <= todayStr()));
 /** Open, untimed, non-repeating tasks planned for a later day. */
 const isPlanned = (t) => !t.repeat && !t.time;
 /** Open tasks bucketed by when they're due. */
@@ -336,7 +672,9 @@ function dayView(date) {
   const t = todayStr();
   const isToday = date === t;
   const tasks = store.all('tasks');
-  const focus = tasks.filter((x) => !x.done && x.due && (isToday ? x.due <= date : x.due === date)).sort(sortOpen);
+  const onDay = (x) => !x.done && x.due && (isToday ? x.due <= date : x.due === date);
+  const focus = tasks.filter((x) => onDay(x) && !isAppointment(x)).sort(sortOpen);
+  const appts = tasks.filter((x) => onDay(x) && isAppointment(x)).sort(sortOpen);
   const done = tasks.filter((x) => x.done && x.doneAt && tsDay(x.doneAt) === date);
   const touched = store.all('notes').filter((n) => tsDay(n.updated) === date || tsDay(n.created) === date);
   const prev = addDays(date, -1), next = addDays(date, 1);
@@ -352,6 +690,7 @@ function dayView(date) {
       <h1>${fmt(date, { weekday: 'long', day: 'numeric', month: 'long' })}</h1>
     </header>
     ${capture({ due: date, placeholder: isToday ? 'What needs doing today?' : undefined })}
+    ${appts.length ? `<section><h2>Appointments</h2>${apptPills(appts, isToday)}</section>` : ''}
     <section>
       <h2>${isToday ? 'Focus' : 'Planned'}</h2>
       ${focus.length ? taskList(focus) : `<p class="empty">${isToday ? 'Nothing due. A spacious day.' : 'Nothing planned.'}</p>`}
@@ -369,12 +708,14 @@ function tasksView() {
   const projects = store.all('projects').filter((p) => p.status !== 'done');
   const f = ui.taskFilter;
   const match = (x) => f === 'all' || (f === 'none' ? !x.projectId : x.projectId === f);
-  const open = openTasks().filter((x) => match(x) && !isScheduled(x) && !isProgress(x)).sort(sortOpen);
-  const prog = openTasks().filter((x) => match(x) && isProgress(x)).sort(sortProgress);
-  const scheduled = openTasks().filter((x) => match(x) && isScheduled(x)).length;
-  const done = store.all('tasks').filter((x) => x.done && match(x) && !isScheduled(x)).sort((a, b) => (b.doneAt || 0) - (a.doneAt || 0));
-  return `<header class="page-head"><p class="eyebrow">${open.length} open${prog.length ? ` · ${prog.length} tracked` : ''}</p><h1>Tasks</h1></header>
-    ${capture({ kinds: ['task', 'progress'], project: f !== 'all' && f !== 'none' ? f : '' })}
+  const dueNow = (x) => !!x.due && x.due <= t;
+  const open = openTasks().filter((x) => match(x) && onTasksList(x)).sort(sortOpen);
+  const appts = openTasks().filter((x) => match(x) && isAppointment(x)).length;
+  const tracked = openTasks().filter((x) => match(x) && isProgress(x)).length;
+  const scheduled = openTasks().filter((x) => match(x) && isScheduled(x) && !dueNow(x)).length;
+  const done = store.all('tasks').filter((x) => x.done && match(x) && homeOf(x) === 'Tasks').sort((a, b) => (b.doneAt || 0) - (a.doneAt || 0));
+  return `<header class="page-head"><p class="eyebrow">${open.length} open</p><h1>Tasks</h1></header>
+    ${capture({ kinds: ['task'], project: f !== 'all' && f !== 'none' ? f : '' })}
     <div class="tabs">
       <button class="${f === 'all' ? 'on' : ''}" data-action="filter" data-id="all">Everything</button>
       ${projects.map((p) => `<button class="${f === p.id ? 'on' : ''}" data-action="filter" data-id="${p.id}" style="--c:${color(p.color)}"><span class="dot"></span>${esc(p.name)}</button>`).join('')}
@@ -382,33 +723,123 @@ function tasksView() {
     </div>
     <section>
       ${open.length ? groupList(byWhen(open, t), { showProject: f === 'all' }) : '<p class="empty">All clear.</p>'}
-      ${scheduled ? `<p class="subtle" style="font-size:14px;margin-top:14px"><a class="link-btn with-icon" href="#/scheduled">${icon('calendar')} ${scheduled} upcoming, timed or repeating in Scheduled</a></p>` : ''}
+      ${scheduled ? `<p class="subtle" style="font-size:14px;margin-top:14px"><a class="link-btn with-icon" href="#/scheduled">${icon('calendar')} ${scheduled} upcoming or repeating in Scheduled</a></p>` : ''}
+      ${appts ? `<p class="subtle" style="font-size:14px;margin-top:6px"><a class="link-btn with-icon" href="#/appointments">${icon('clock')} ${appts} in Appointments</a></p>` : ''}
+      ${tracked ? `<p class="subtle to-progress" style="font-size:14px;margin-top:6px"><a class="link-btn with-icon" href="#/progress">${icon('progress')} ${tracked} tracked in Progress</a></p>` : ''}
     </section>
-    ${prog.length ? `<section><h2>Progress</h2>${taskList(prog, { showProject: f === 'all' })}</section>` : ''}
     ${done.length ? `<section><h2>Completed <span class="spacer"></span><button class="link-btn" data-action="show-done">${ui.showDone ? 'Hide' : `Show ${done.length}`}</button></h2>
       ${ui.showDone ? taskList(done.slice(0, 50), { showProject: f === 'all' }) : ''}</section>` : ''}`;
+}
+
+// ── Progress: everything you track, as cards with the latest value, the trend and the next check-in ──
+function progressCard(t) {
+  const p = t.projectId && store.get('projects', t.projectId);
+  const { log, last, target, unit, delta, pct } = progressInfo(t);
+  const d = t.due && !t.done ? dueInfo(t.due) : null;
+  const u = unit ? ` ${esc(unit)}` : '';
+  return `<div class="card progress-card ${t.done ? 'done' : ''}" role="button" tabindex="0" data-action="task-menu" data-id="${t.id}" ${p ? `style="--c:${color(p.color)}"` : ''}>
+    <div class="pc-head"><h3>${esc(t.title) || 'Untitled'}</h3>${p ? `<span class="chip proj">${esc(p.name)}</span>` : ''}</div>
+    <div class="pc-value"><strong>${last ? fmtNum(last.v) : '–'}</strong><span>${target != null ? `of ${fmtNum(target)}` : ''}${u}</span>${pct != null ? `<span class="pc-pct">${Math.round(pct)}%</span>` : ''}</div>
+    ${pct != null ? `<div class="pbar big"><span style="width:${pct}%"></span></div>` : ''}
+    ${sparkline(log, 240, 40) || `<p class="pc-empty">${last ? 'Log another value to see the trend.' : 'No value yet.'}</p>`}
+    <div class="pc-foot">
+      ${delta ? `<span class="chip delta ${delta > 0 ? 'up' : 'down'}">${fmtDelta(delta)}</span>` : ''}
+      <small>${d ? `Check in ${d.label.toLowerCase() === 'today' ? 'today' : d.label}` : last ? `Logged ${fmt(last.d, { day: 'numeric', month: 'short' })}` : ''}${t.repeat ? ` · ${repeatLabel(t.repeat, t.repeatMonths)}` : ''}</small>
+      ${t.done ? '' : `<button class="icon-btn log" data-action="log-progress" data-id="${t.id}" aria-label="Log a value" title="Log a value">${icon('plus')}</button>`}
+    </div>
+  </div>`;
+}
+function progressView() {
+  const all = store.all('tasks').filter(isProgress);
+  const open = all.filter((t) => !t.done).sort(sortProgress);
+  const finished = all.filter((t) => t.done).sort((a, b) => (b.doneAt || 0) - (a.doneAt || 0));
+  const due = open.filter((t) => t.due && t.due <= todayStr()).length;
+  return `<header class="page-head"><p class="eyebrow">${open.length} tracked${due ? ` · ${due} to check in` : ''}</p><h1>Progress</h1></header>
+    ${capture({ kinds: ['progress'] })}
+    <section>${open.length ? `<div class="grid progress-grid">${open.map(progressCard).join('')}</div>`
+      : '<p class="empty">Track a number over time: followers, pages written, kilometres run. Type a name and a first value above.</p>'}</section>
+    ${finished.length ? `<section><h2>Finished <span class="spacer"></span><button class="link-btn" data-action="show-done">${ui.showDone ? 'Hide' : `Show ${finished.length}`}</button></h2>
+      ${ui.showDone ? `<div class="grid progress-grid">${finished.map(progressCard).join('')}</div>` : ''}</section>` : ''}`;
 }
 
 function scheduledView() {
   const t = todayStr();
   const open = openTasks().filter(isScheduled).sort(sortOpen);
   const planned = open.filter(isPlanned);
-  const appts = open.filter((x) => !x.repeat && x.time);
   const routines = open.filter((x) => x.repeat).sort((a, b) => a.repeat - b.repeat || sortOpen(a, b));
-  return `<header class="page-head"><p class="eyebrow">${appts.length} appointment${appts.length === 1 ? '' : 's'} · ${planned.length ? `${planned.length} planned · ` : ''}${routines.length} repeating</p><h1>Scheduled</h1></header>
-    ${capture({ kinds: ['task'], placeholder: 'Dentist tomorrow at 14:30…' })}
+  return `<header class="page-head"><p class="eyebrow">${planned.length ? `${planned.length} planned · ` : ''}${routines.length} repeating</p><h1>Scheduled</h1></header>
+    ${capture({ kinds: ['task'], placeholder: 'Water the plants every 3 days…' })}
     ${planned.length ? `<section>
       <h2>Planned</h2>
       ${groupList(byWhen(planned, t))}
     </section>` : ''}
     <section>
-      <h2>Appointments</h2>
-      ${appts.length ? groupList(byWhen(appts, t)) : '<p class="empty">Nothing booked. Add a time to plan one.</p>'}
-    </section>
-    <section>
       <h2>Repeating</h2>
       ${routines.length ? taskList(routines) : '<p class="empty">No routines yet. Try “water the plants every 3 days”.</p>'}
     </section>`;
+}
+
+/** Today's appointments as one quiet line of time pills: past ones fade, the next one is marked. Tap for details. */
+function apptPills(ts, isToday) {
+  const t = todayStr(), now = new Date();
+  const hm = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+  const past = (x) => x.due < t || (isToday && x.due === t && x.time < hm);
+  const next = isToday ? ts.find((x) => !past(x)) : null;
+  return `<div class="appt-pills">${ts.map((x) => `<button class="appt-pill${x.due < t ? ' missed' : past(x) ? ' past' : ''}${x === next ? ' next' : ''}" data-action="task-menu" data-id="${x.id}"${x.due < t ? ` title="${esc(dueInfo(x.due).label)}"` : ''}>
+    <b>${esc(x.time)}</b><span>${esc(x.title)}</span></button>`).join('')}</div>`;
+}
+
+/** One appointment on the agenda: the time leads, a bar in the project's colour, then the title. */
+function apptRow(t) {
+  const p = t.projectId && store.get('projects', t.projectId);
+  const done = t.done || ui.completing.has(t.id);
+  return `<li class="task appt${done ? ' done' : ''}" style="--c:${p ? color(p.color) : 'var(--line)'}">
+    <span class="appt-time">${esc(t.time)}</span>
+    <span class="appt-bar"></span>
+    <span class="appt-body">
+      <input class="task-title" value="${esc(t.title)}" data-bind="tasks:${t.id}:title" aria-label="Appointment">
+      <span class="task-meta">${projChip(p)}${t.repeat && !t.done ? `<span class="chip" title="Repeats ${repeatLabel(t.repeat, t.repeatMonths)}">${icon('repeat')}${repeatShort(t)}</span>` : ''}${t.notes ? `<span class="chip" title="Has notes">${icon('pen')}</span>` : ''}</span>
+    </span>
+    <button class="check" data-action="toggle" data-id="${t.id}" aria-label="Mark as done">${icon('check')}</button>
+    <button class="icon-btn more" data-action="task-menu" data-id="${t.id}" aria-label="Details">${icon('more')}</button>
+  </li>`;
+}
+
+/** A 7-day strip: weekday, date, one dot per appointment (up to three). Tapping a day jumps to it below. */
+function weekStrip(open, t) {
+  return `<div class="week-strip">${Array.from({ length: 7 }, (_, i) => {
+    const d = addDays(t, i), n = open.filter((x) => x.due === d).length;
+    return `<button class="ws-day${i === 0 ? ' today' : ''}${n ? ' has' : ''}" data-action="appt-day" data-id="${d}" ${n ? '' : 'disabled'}>
+      <span class="ws-wd">${fmt(d, { weekday: 'short' })}</span><span class="ws-n">${asDate(d).getDate()}</span>
+      <span class="ws-dots">${'<i></i>'.repeat(Math.min(n, 3))}</span></button>`;
+  }).join('')}</div>`;
+}
+
+function appointmentsView() {
+  const t = todayStr();
+  const open = openTasks().filter(isAppointment).sort(sortOpen);
+  const today = open.filter((x) => x.due === t).length;
+  const done = store.all('tasks').filter((x) => x.done && isAppointment(x)).sort((a, b) => (b.doneAt || 0) - (a.doneAt || 0));
+  const overdue = open.filter((x) => x.due && x.due < t), undated = open.filter((x) => !x.due);
+  const days = [...new Set(open.filter((x) => x.due >= t).map((x) => x.due))];
+  const now = new Date(), nowHM = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+  const dayLabel = (d) => d === t ? 'Today' : d === addDays(t, 1) ? 'Tomorrow' : fmt(d, { weekday: 'long', day: 'numeric', month: 'short' });
+  const dayBlock = (d) => {
+    const ts = open.filter((x) => x.due === d);
+    let rows = ts.map(apptRow);
+    if (d === t) { const i = ts.findIndex((x) => x.time > nowHM); rows.splice(i < 0 ? rows.length : i, 0, `<li class="appt-now" aria-label="Now"><span>${nowHM}</span></li>`); }
+    return `<div class="appt-day" id="appt-${d}"><div class="group-label">${dayLabel(d)}${d > addDays(t, 1) ? '' : ` <span class="subtle">· ${fmt(d, { weekday: 'short', day: 'numeric', month: 'short' })}</span>`}</div><ul class="tasks agenda">${rows.join('')}</ul></div>`;
+  };
+  return `<header class="page-head"><p class="eyebrow">${today ? `${today} today · ` : ''}${open.length} upcoming</p><h1>Appointments</h1></header>
+    ${capture({ kinds: ['task'], placeholder: 'Dentist tomorrow at 14:30…' })}
+    ${weekStrip(open, t)}
+    <section>
+      ${overdue.length ? `<div class="appt-day"><div class="group-label warn">Missed</div><ul class="tasks agenda">${overdue.map((x) => apptRow(x).replace('<span class="appt-time">', `<span class="appt-time" title="${esc(dueInfo(x.due).label)}">`)).join('')}</ul></div>` : ''}
+      ${open.length ? days.map(dayBlock).join('') : '<p class="empty">Nothing booked. Anything with a time lands here: “call mum fri 18:00”.</p>'}
+      ${undated.length ? `<div class="appt-day"><div class="group-label">Any day</div><ul class="tasks agenda">${undated.map(apptRow).join('')}</ul></div>` : ''}
+    </section>
+    ${done.length ? `<section><h2>Past <span class="spacer"></span><button class="link-btn" data-action="show-done">${ui.showDone ? 'Hide' : `Show ${done.length}`}</button></h2>
+      ${ui.showDone ? `<ul class="tasks agenda">${done.slice(0, 50).map(apptRow).join('')}</ul>` : ''}</section>` : ''}`;
 }
 
 function projectCard(p) {
@@ -438,14 +869,14 @@ function projectView(id) {
   const p = store.get('projects', id);
   if (!p) return notFound();
   const ts = store.all('tasks').filter((t) => t.projectId === id);
-  const open = ts.filter((t) => !t.done && !isScheduled(t) && !isProgress(t)).sort(sortOpen);
+  const open = ts.filter((t) => !t.done && homeOf(t) === 'Tasks').sort(sortOpen);
   const prog = ts.filter((t) => !t.done && isProgress(t)).sort(sortProgress);
-  const done = ts.filter((t) => t.done && !isScheduled(t)).sort((a, b) => (b.doneAt || 0) - (a.doneAt || 0));
-  const sched = ts.filter((t) => !t.done && isScheduled(t)).sort(sortOpen);
+  const done = ts.filter((t) => t.done && !isScheduled(t) && !isAppointment(t)).sort((a, b) => (b.doneAt || 0) - (a.doneAt || 0));
+  const sched = ts.filter((t) => !t.done && (isScheduled(t) || isAppointment(t))).sort(sortOpen);
   // Only what's due today (or overdue) by default; the rest waits behind a toggle.
   const later = sched.filter((t) => t.due && t.due > todayStr());
   const shown = ui.showLater ? sched : sched.filter((t) => !later.includes(t));
-  const planned = shown.filter(isPlanned), appts = shown.filter((t) => !t.repeat && t.time), routines = shown.filter((t) => t.repeat);
+  const planned = shown.filter(isPlanned), appts = shown.filter((t) => t.time), routines = shown.filter((t) => t.repeat && !t.time);
   const notes = store.all('notes').filter((n) => n.projectId === id).sort((a, b) => b.updated - a.updated);
   return `<a class="back" href="#/projects">${icon('left')} Projects</a>
     <header class="page-head" style="margin-bottom:0">
@@ -571,7 +1002,7 @@ function route() {
 function render() {
   const { view, arg } = route();
   const views = {
-    today: () => dayView(todayStr()), day: () => dayView(arg || todayStr()), tasks: tasksView, scheduled: scheduledView,
+    today: () => dayView(todayStr()), day: () => dayView(arg || todayStr()), tasks: tasksView, progress: progressView, scheduled: scheduledView, appointments: appointmentsView,
     projects: projectsView, project: () => projectView(arg), notes: () => notesView(arg), note: () => noteView(arg), journal: journalView,
     write: () => writeView(/^\d{4}-\d{2}-\d{2}$/.test(arg) ? arg : todayStr()),
   };
@@ -582,6 +1013,8 @@ function render() {
   main.innerHTML = (views[view] || views.today)();
   const navKey = { day: 'today', project: 'projects', note: 'notes', write: 'journal' }[view] || view;
   $$('[data-nav]').forEach((a) => a.classList.toggle('active', a.dataset.nav === navKey));
+  // The phone tab bar has no Progress tab; you reach it from Tasks, so Tasks stays lit.
+  if (navKey === 'progress') $('.tabbar [data-nav="tasks"]')?.classList.add('active');
   renderSidebar();
   $$('textarea', main).forEach(autosize);
   if (writing) {
@@ -608,7 +1041,12 @@ document.addEventListener('focusout', () => setTimeout(() => {
 
 function renderSidebar() {
   const open = openTasks();
-  $('#openCount').textContent = open.filter((t) => !isScheduled(t) && !isProgress(t)).length || '';
+  $('#openCount').textContent = open.filter(onTasksList).length || '';
+  const ac = $('#apptCount');
+  if (ac) ac.textContent = open.filter((t) => isAppointment(t) && t.due === todayStr()).length || '';
+  // Progress shows how many check-ins are due, not how many things you track.
+  const pc = $('#progressCount');
+  if (pc) pc.textContent = open.filter((t) => isProgress(t) && t.due && t.due <= todayStr()).length || '';
   $('#sideProjects').innerHTML = store.all('projects').filter((p) => p.status === 'active').map((p) =>
     `<a class="side-project" href="#/project/${p.id}" style="--c:${color(p.color)}"><span class="dot"></span>${esc(p.name)}</a>`).join('')
     || '<p class="subtle" style="font-size:13px;padding:0 10px;margin:0">No projects yet</p>';
@@ -641,6 +1079,16 @@ function keepRoomBelow(ta) {
   if (over > 0) window.scrollBy({ top: over });
 }
 
+async function copyText(text) {
+  try { await navigator.clipboard.writeText(text); return true; } catch {}
+  const ta = Object.assign(document.createElement('textarea'), { value: text });
+  ta.style.cssText = 'position:fixed;opacity:0;pointer-events:none';
+  document.body.appendChild(ta); ta.select();
+  const ok = document.execCommand('copy');
+  ta.remove();
+  return ok;
+}
+
 function toast(msg) {
   const t = document.createElement('div');
   t.className = 'toast'; t.textContent = msg;
@@ -662,7 +1110,8 @@ function openTask(id) {
     : `<span class="ring"></span> Open <span class="spacer"></span><span class="link-btn">Mark done</span>`;
   taskDlg.innerHTML = `<form method="dialog" class="sheet" data-task="${id}">
     <button type="button" class="sheet-status ${t.done ? 'is-done' : ''}" data-action="toggle" data-id="${id}">${status}</button>
-    <input class="sheet-title" value="${esc(t.title)}" data-bind="tasks:${id}:title" ${prog ? '' : 'autofocus'}>
+    ${smartInput(`class="sheet-title" value="${esc(t.title)}" data-bind="tasks:${id}:title" ${prog ? '' : 'autofocus'}`, prog ? 'progress' : 'task')}
+    <p class="parse-preview" aria-live="polite"></p>
     ${prog ? progressPanel(t) : ''}
     <div class="row">
       <label>Project<select data-bind="tasks:${id}:projectId"><option value="">— None</option>${store.all('projects').map((p) => `<option value="${p.id}" ${t.projectId === p.id ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select></label>
@@ -673,8 +1122,9 @@ function openTask(id) {
       <label>Reminder<select data-bind="tasks:${id}:remind">${REMINDERS.map(([v, l]) => `<option value="${v}" ${String(t.remind ?? '') === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
     </div>
     <label>${prog ? 'Check in' : 'Repeat'}
-      <span class="repeat-input">every <input type="number" min="1" max="365" inputmode="numeric" value="${t.repeat || ''}" placeholder="–" data-bind="tasks:${id}:repeat"> days</span>
-      <span class="hint">${prog ? 'Optional. Each time you log a value, it comes back on Today that many days later.' : 'Leave empty for a one-off. When you tick it off, the next one appears that many days later.'}</span>
+      <span class="repeat-input">every <input type="number" min="1" max="365" inputmode="numeric" value="${t.repeatMonths || t.repeat || ''}" placeholder="–" data-bind="tasks:${id}:repeat">
+        <select data-repeat-unit="${id}" aria-label="Repeat unit"><option value="days">days</option><option value="months" ${t.repeatMonths ? 'selected' : ''}>months</option></select></span>
+      <span class="hint">${prog ? 'Optional. Each time you log a value, it comes back on Today that many days later.' : 'Leave empty for a one-off. When you tick it off, the next one appears that much later. Monthly repeats keep their day of the month.'}</span>
     </label>
     <textarea data-bind="tasks:${id}:notes" placeholder="Notes, links, details…">${esc(t.notes)}</textarea>
     <div class="sheet-actions"><button type="button" class="btn danger" data-action="del-task" data-id="${id}">Delete</button><button class="btn primary">Done</button></div>
@@ -713,27 +1163,47 @@ function progressPanel(t) {
   </div>`;
 }
 /** Log what's in the sheet's value field. "+50" / "-3" add to the last value. */
-function addReading(id) {
+/** Log what's typed in the sheet's value field. With { closing }, the sheet is about to close, so it isn't redrawn. Returns false when the value isn't a number. */
+function addReading(id, { closing = false } = {}) {
   const t = store.get('tasks', id), input = $('.pp-input', taskDlg);
-  if (!t || !input) return;
+  if (!t || !input) return true;
   const raw = input.value.trim();
   const n = parseNum(raw);
-  if (n == null) { input.focus(); return toast('Type a number, like 1200 or +50'); }
+  if (n == null) { input.focus(); toast('Type a number, like 1200 or +50'); return false; }
   const last = progressInfo(t).last;
   const value = /^[+-]/.test(raw) && last ? last.v + n : n;
   const date = $('.pp-date', taskDlg)?.value || todayStr();
   store.logProgress(id, value, date);
-  openTask(id);
-  $('.pp-input', taskDlg)?.focus();
   const after = store.get('tasks', id);
-  if (after.repeat && after.due) toast(`Logged · next check-in ${dueInfo(after.due).label}`);
+  if (closing) toast(`Logged ${fmtNum(value)}${after.progress?.unit ? ' ' + after.progress.unit : ''}${after.repeat && after.due ? ` · next check-in ${dueInfo(after.due).label}` : ''}`);
+  else {
+    openTask(id);
+    $('.pp-input', taskDlg)?.focus();
+    if (after.repeat && after.due) toast(`Logged · next check-in ${dueInfo(after.due).label}`);
+  }
+  return true;
 }
 taskDlg.addEventListener('close', render);
 taskDlg.addEventListener('click', (e) => { if (e.target === taskDlg) taskDlg.close(); });
 
 const actions = {
-  toggle(id) {
+  toggle(id, btn) {
     const t = store.get('tasks', id);
+    if (!t || ui.completing.has(id)) return;
+    const row = btn?.closest('li.task');
+    // Ticking off a row in a list: celebrate, fold the row away, then commit (which removes it from the list).
+    if (!t.done && row && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      ui.completing.add(id);
+      row.classList.add('done', 'completing');
+      navigator.vibrate?.(12);
+      setTimeout(() => {
+        row.style.height = row.offsetHeight + 'px';
+        row.offsetHeight; // commit the start height before collapsing
+        row.classList.add('collapsing');
+      }, 420);
+      setTimeout(() => { ui.completing.delete(id); if (store.get('tasks', id)?.done === false) actions.toggle(id); }, 700);
+      return;
+    }
     const wasDone = t.done;
     store.toggleTask(id);
     const next = !wasDone && t.nextId && store.get('tasks', t.nextId);
@@ -741,11 +1211,31 @@ const actions = {
     if (taskDlg.open && $('[data-task]', taskDlg)?.dataset.task === id) openTask(id);
   },
   'task-menu': openTask,
+  'appt-day'(d) { document.getElementById(`appt-${d}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' }); },
   'log-progress'(id) { openTask(id); $('.pp-input', taskDlg)?.focus(); },
   'add-reading': addReading,
   'del-reading'(arg) { const [id, d] = arg.split(':'); store.removeReading(id, d); openTask(id); },
+  async 'copy-task'(id, btn) {
+    const t = store.get('tasks', id);
+    if (!t) return;
+    const title = isProgress(t) && progressInfo(t).last ? `${t.title}: ${fmtNum(progressInfo(t).last.v)}${t.progress.unit ? ' ' + t.progress.unit : ''}` : t.title;
+    const text = t.notes ? `${title}\n\n${t.notes}` : title;
+    if (!(await copyText(text))) return toast('Could not copy');
+    btn.innerHTML = icon('check');
+    setTimeout(() => { btn.innerHTML = icon('copy'); }, 1200);
+  },
   'del-task'(id) { store.remove('tasks', id); taskDlg.close(); },
-  'capture-kind'(k) { ui.capture = k; ui.focus = '[data-capture] input'; render(); },
+  'capture-kind'(k, btn) {
+    // Switching Task ↔ Progress (or Note…) keeps what you typed, so you can decide after writing it.
+    const text = btn?.closest('[data-capture]')?.text?.value || '';
+    ui.capture = k; render();
+    const input = $('[data-capture] input');
+    if (!input) return;
+    input.value = text;
+    input.focus();
+    input.setSelectionRange(text.length, text.length);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  },
   filter(id) { ui.taskFilter = id; render(); },
   'show-done'() { ui.showDone = !ui.showDone; render(); },
   'show-later'() { ui.showLater = !ui.showLater; render(); },
@@ -834,6 +1324,27 @@ function startEdit(el) {
   }, { once: true });
 }
 
+/** The sheet's "every [n] [days|months]" field → repeat, repeatMonths and, where needed, a due date. */
+function repeatChanges(id, form) {
+  const n = parseInt(form?.querySelector(`[data-bind="tasks:${id}:repeat"]`)?.value, 10);
+  const months = form?.querySelector('[data-repeat-unit]')?.value === 'months';
+  const changes = months
+    ? { repeatMonths: n > 0 ? Math.min(n, 24) : null, repeat: n > 0 ? Math.min(Math.min(n, 24) * 30, 365) : null }
+    : { repeatMonths: null, repeat: n > 0 ? Math.min(n, 365) : null };
+  // A repeating task needs a start date; default to today. A progress task's next check-in counts from its last value.
+  const rec = store.get('tasks', id), last = isProgress(rec) && progressInfo(rec).last;
+  if (changes.repeat && (last || !rec?.due)) {
+    changes.due = last ? nextDue(changes, last.d) : todayStr();
+    const dateInput = form?.querySelector('input[data-bind$=":due"]');
+    if (dateInput) dateInput.value = changes.due;
+  }
+  return changes;
+}
+document.addEventListener('change', (e) => {
+  const id = e.target.dataset?.repeatUnit;
+  if (id) store.patch('tasks', id, repeatChanges(id, e.target.closest('form')));
+});
+
 const LIVE = (el) => el.tagName === 'TEXTAREA' || (el.tagName === 'INPUT' && !['date', 'checkbox'].includes(el.type));
 document.addEventListener('input', (e) => {
   const el = e.target;
@@ -860,17 +1371,7 @@ document.addEventListener('input', (e) => {
     if (changes.time && !rec?.due) { changes.due = todayStr(); const d = form?.querySelector('input[data-bind$=":due"]'); if (d) d.value = changes.due; }
     if (changes.time && rec?.remind === undefined) { changes.remind = DEFAULT_REMIND; const r = form?.querySelector('select[data-bind$=":remind"]'); if (r) r.value = String(DEFAULT_REMIND); }
   }
-  if (field === 'repeat') {
-    const n = parseInt(el.value, 10);
-    changes.repeat = n > 0 ? Math.min(n, 365) : null;
-    // A repeating task needs a start date; default to today. A progress task's next check-in counts from its last value.
-    const rec = store.get(coll, id), last = isProgress(rec) && progressInfo(rec).last;
-    if (changes.repeat && (last || !rec?.due)) {
-      changes.due = last ? addDays(last.d, changes.repeat) : todayStr();
-      const dateInput = el.closest('form')?.querySelector('input[data-bind$=":due"]');
-      if (dateInput) dateInput.value = changes.due;
-    }
-  }
+  if (field === 'repeat') changes = repeatChanges(id, el.closest('form'));
   store.patch(coll, id, changes, true);
   if (coll === 'projects') renderSidebar();
 });
@@ -894,22 +1395,64 @@ document.addEventListener('keydown', (e) => {
 ['mousemove', 'touchstart'].forEach((ev) => document.addEventListener(ev, () => document.body.classList.remove('typing'), { passive: true }));
 
 document.addEventListener('paste', (e) => {
-  const f = e.target.closest?.('[data-capture]');
-  if (!f || f.dataset.kind !== 'recipe') return;
   const text = e.clipboardData?.getData('text') || '';
-  if (!text.trim().includes('\n') && !/^https?:\/\/\S+$/.test(text.trim())) return;
+  const isRecipe = text.trim().includes('\n') || /^https?:\/\/\S+$/.test(text.trim());
+  // Pasting into the empty "Paste a recipe" sheet saves and opens it straight away; no extra Add click.
+  const sheet = e.target.closest?.('[data-recipe-paste]');
+  if (sheet) {
+    if (!isRecipe || sheet.text.value.trim()) return;
+    e.preventDefault(); taskDlg.close(); addRecipe(text); return;
+  }
+  const f = e.target.closest?.('[data-capture]');
+  if (!f || f.dataset.kind !== 'recipe' || !isRecipe) return;
   e.preventDefault();
   addRecipe(text, f.dataset.project || null);
+});
+
+/** Renaming a task reads the new title too: "#home friday 9am" moves it, plans it and strips those words. */
+document.addEventListener('change', (e) => {
+  const el = e.target, b = el.dataset?.bind || '';
+  const [coll, id, field] = b.split(':');
+  if (coll !== 'tasks' || field !== 'title') return;
+  const rec = store.get('tasks', id);
+  if (!rec) return;
+  const prog = isProgress(rec);
+  const p = prog ? parseProgressLine(el.value) : parseTask(el.value);
+  const due = prog ? progressDue(p, progressInfo(rec).last?.d) : p.due, time = !prog && p.time, repeat = p.repeat;
+  if (!p.project && !due && !time && !repeat) { if (p.unknownTag) toast(`No project called #${p.unknownTag}`); return; }
+  const title = prog ? p.rest || rec.title : p.title;
+  const changes = { title };
+  if (p.project) changes.projectId = p.project.id;
+  if (due) changes.due = due;
+  if (time) { changes.time = time; if (rec.remind == null) changes.remind = DEFAULT_REMIND; }
+  if (repeat) { changes.repeat = repeat; changes.repeatMonths = p.repeatMonths || null; }
+  if ((time || repeat) && !due && !rec.due) changes.due = todayStr();
+  el.value = title;
+  updateSmart(el);
+  // In the open sheet, bring the fields up to date in place (re-rendering would swallow a click on Done).
+  const form = el.closest('[data-task]');
+  if (form) for (const [k, v] of Object.entries(changes)) {
+    const f = form.querySelector(`[data-bind="tasks:${id}:${k}"]`);
+    if (f && f !== el) f.value = v ?? '';
+  }
+  store.patch('tasks', id, changes);
+  const bits = [p.project && `moved to ${p.project.name}`, (due || changes.due) && `${prog ? 'next check-in' : 'planned for'} ${dueInfo(changes.due || rec.due).label}`, time && `at ${time}`, repeat && (prog ? `then ${repeatLabel(repeat, p.repeatMonths)}` : `repeats ${repeatLabel(repeat, p.repeatMonths)}`)].filter(Boolean);
+  toast(bits.join(', ').replace(/^./, (c) => c.toUpperCase()));
 });
 
 /** Add a task from a line of text ("call mum tomorrow 18:00", "water plants every 3 days") and say where it went. */
 function addTask(text, { project = '', due = '', quiet = false } = {}) {
   const p = parseTask(text);
   const when = p.due || due || (p.repeat || p.time ? todayStr() : null);
-  store.add('tasks', { title: p.title, done: false, projectId: project || null, due: when, time: p.time, remind: p.time ? DEFAULT_REMIND : null, notes: '', repeat: p.repeat });
-  const bits = [p.time && `${dueInfo(when).label} at ${p.time}, reminder 15 min before`, p.repeat && `repeats ${repeatLabel(p.repeat)}`].filter(Boolean);
-  if (bits.length) toast(bits.join(' · ').replace(/^./, (c) => c.toUpperCase()) + (route().view === 'tasks' && isScheduled(p) ? ' — in Scheduled' : ''));
-  else if (p.due && p.due !== due) toast(`Planned for ${dueInfo(p.due).label}` + (route().view === 'tasks' && isScheduled({ due: p.due }) ? ' — in Scheduled' : ''));
+  const projectId = p.project?.id || project || null;
+  store.add('tasks', { title: p.title, done: false, projectId, due: when, time: p.time, remind: p.time ? DEFAULT_REMIND : null, notes: '', repeat: p.repeat, repeatMonths: p.repeatMonths });
+  const elsewhere = p.project && p.project.id !== project ? ` — in ${p.project.name}` : '';
+  const noTag = p.unknownTag ? ` (no project called #${p.unknownTag})` : '';
+  const bits = [p.time && `${dueInfo(when).label} at ${p.time}, reminder 15 min before`, p.repeat && `repeats ${repeatLabel(p.repeat, p.repeatMonths)}${p.due && !p.time ? `, from ${dueInfo(p.due).label}` : ''}`].filter(Boolean);
+  if (bits.length) toast(bits.join(' · ').replace(/^./, (c) => c.toUpperCase()) + (elsewhere || (route().view === 'tasks' && homeOf({ ...p, due: when }) !== 'Tasks' ? ` — in ${homeOf({ ...p, due: when })}` : '')) + noTag);
+  else if (p.due && p.due !== due) toast(`Planned for ${dueInfo(p.due).label}` + (elsewhere || (route().view === 'tasks' && homeOf({ due: p.due }) !== 'Tasks' ? ` — in ${homeOf({ due: p.due })}` : '')) + noTag);
+  else if (elsewhere) toast(`Added to ${p.project.name}` + (when ? ` for ${dueInfo(when).label}` : ''));
+  else if (noTag) toast(`Added${noTag}`);
   else if (!quiet) toast(when ? `Added for ${dueInfo(when).label}` : 'Added to Tasks');
 }
 
@@ -919,8 +1462,9 @@ function openQuickTask() {
   const here = view === 'project' ? store.get('projects', arg) : null;
   const projects = store.all('projects').filter((p) => p.status === 'active' || p.id === here?.id);
   taskDlg.innerHTML = `<form class="sheet quick-task" data-quick-task>
-    <input class="sheet-title" name="text" placeholder="Add a task…" autocomplete="off" enterkeyhint="done">
-    <p class="hint">Try “tomorrow”, “friday 14:00” or “every 7 days”.</p>
+    ${smartInput('class="sheet-title" name="text" placeholder="Add a task…" autocomplete="off" enterkeyhint="done"')}
+    <p class="hint">Try “#${esc(projectTag(projects[0] || { name: 'project' }))}”, “next fri 3pm”, “in 2 weeks”, “24 dec” or “every monday”.</p>
+    <p class="parse-preview" aria-live="polite"></p>
     <div class="row">
       <label>Project<select name="project"><option value="">— None</option>${projects.map((p) => `<option value="${p.id}" ${here?.id === p.id ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select></label>
     </div>
@@ -931,6 +1475,9 @@ function openQuickTask() {
 }
 
 document.addEventListener('submit', (e) => {
+  // Done on a progress sheet logs a value you typed but didn't log yet, instead of dropping it.
+  const ts = e.target.closest('form[data-task]'), pending = ts && $('.pp-input', ts)?.value.trim();
+  if (pending) { if (!addReading(ts.dataset.task, { closing: true })) e.preventDefault(); return; }
   const sf = e.target.closest('[data-signin]');
   if (sf) { e.preventDefault(); handleSignin(sf); return; }
   const qt = e.target.closest('[data-quick-task]');
@@ -952,7 +1499,7 @@ document.addEventListener('submit', (e) => {
     render();
   } else {
     const n = store.add('notes', { kind, title: text, body: '', projectId: project || null, tags: [], ...(kind === 'book' ? { bookStatus: 'want', author: '', rating: 0 } : {}),
-      ...(kind === 'recipe' ? { body: RECIPE_TEMPLATE, serves: '', cookTime: '', source: '' } : {}) });
+      ...(kind === 'recipe' ? { body: RECIPE_TEMPLATE, pantrySplit: true, serves: '', cookTime: '', source: '' } : {}) });
     location.hash = `#/note/${n.id}`;
   }
 });
@@ -995,7 +1542,7 @@ sIn.addEventListener('input', () => {
     const p = t.projectId && store.get('projects', t.projectId);
     const where = p ? ` · ${p.name}` : '';
     const when = t.doneAt ? ' ' + fmt(tsDay(t.doneAt), { day: 'numeric', month: 'short' }) : '';
-    r.push(['#', t.done ? 'check' : 'tasks', t.title, (t.done ? 'Done' + when : isProgress(t) ? `Progress · ${fmtNum(progressInfo(t).last?.v)}` : isScheduled(t) ? 'Scheduled' : 'Task') + where, t.id]);
+    r.push(['#', t.done ? 'check' : 'tasks', t.title, (t.done ? 'Done' + when : isProgress(t) ? `Progress · ${fmtNum(progressInfo(t).last?.v)}` : homeOf(t) === 'Tasks' ? 'Task' : homeOf(t)) + where, t.id]);
   });
   Object.entries(store.data.days).forEach(([d, v]) => hit(v.body) && r.push([`#/write/${d}`, 'journal', fmt(d, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' }), plain(v.body, 40)]));
   sRes.innerHTML = r.slice(0, 30).map(([h, i, t, s, task], k) => `<li><a href="${h}" class="${k ? '' : 'sel'}"${task ? ` data-task="${task}"` : ''}>${icon(i)}<span class="t">${esc(t)}</span><small>${esc(s)}</small></a></li>`).join('')
@@ -1064,16 +1611,6 @@ function settingsHTML() {
     <div class="set-block"><h2>Appearance</h2><div class="seg">${['auto', 'light', 'dark'].map((t) => `<button class="${theme === t ? 'on' : ''}" data-action="set-theme" data-id="${t}">${t[0].toUpperCase() + t.slice(1)}</button>`).join('')}</div></div>
     <div class="set-block"><h2>Backup</h2><div class="row"><button class="btn" data-action="export">${icon('download')} Export</button><button class="btn" data-action="import">${icon('upload')} Import</button></div></div>
   </div>`;
-}
-
-async function copyText(text) {
-  try { await navigator.clipboard.writeText(text); return true; } catch {}
-  const ta = Object.assign(document.createElement('textarea'), { value: text });
-  ta.style.cssText = 'position:fixed;opacity:0;pointer-events:none';
-  document.body.appendChild(ta); ta.select();
-  const ok = document.execCommand('copy');
-  ta.remove();
-  return ok;
 }
 
 // The feed is served by the live site, also when the app runs from the iOS bundle or localhost.
@@ -1147,6 +1684,11 @@ function applyTheme() {
 }
 $$('[data-icon]').forEach((el) => { el.outerHTML = icon(el.dataset.icon); });
 applyTheme();
+// Recipes saved before the pantry split: move salt, oil, spices… into their own section once.
+store.all('notes').filter((n) => n.kind === 'recipe' && !n.pantrySplit).forEach((n) => {
+  const body = splitPantry(n.body);
+  if (body !== n.body) store.patch('notes', n.id, { body, pantrySplit: true }, true);
+});
 store.subscribe(onStoreChange);
 window.addEventListener('hashchange', () => { ui.showDone = false; render(); window.scrollTo(0, 0); });
 render();

@@ -27,6 +27,27 @@ export const addDays = (s, n) => {
   return todayStr(d);
 };
 
+/** Same day n months later; the 31st becomes the last day of a shorter month. */
+export const addMonths = (s, n) => {
+  const d = new Date(s + 'T12:00'), day = d.getDate();
+  d.setDate(1); d.setMonth(d.getMonth() + n);
+  d.setDate(Math.min(day, new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate()));
+  return todayStr(d);
+};
+
+/**
+ * The next round of a repeating task after `from`.
+ * Monthly repeats (repeatMonths) keep their day of the month, counted from `anchor` (the old due date):
+ * rent due on the 1st stays on the 1st even when you pay it late. `repeat` stays a day count (30 per month),
+ * so older versions of the app still repeat it roughly monthly.
+ */
+export const nextDue = (t, from = todayStr(), anchor = from) => {
+  if (!(t.repeatMonths > 0)) return addDays(from, t.repeat);
+  let d = addMonths(anchor || from, t.repeatMonths);
+  while (d <= from) d = addMonths(d, t.repeatMonths);
+  return d;
+};
+
 const empty = () => ({
   version: 1,
   projects: [],
@@ -182,8 +203,8 @@ class Store {
       // Progress tasks repeat as check-ins (see logProgress); ticking one off means you're done tracking it.
       if (t.repeat > 0 && !t.progress) {
         const next = this.add('tasks', {
-          title: t.title, done: false, projectId: t.projectId, notes: t.notes, repeat: t.repeat, time: t.time || null, remind: t.remind ?? null,
-          due: addDays(todayStr(), t.repeat),
+          title: t.title, done: false, projectId: t.projectId, notes: t.notes, repeat: t.repeat, repeatMonths: t.repeatMonths || null, time: t.time || null, remind: t.remind ?? null,
+          due: nextDue(t, todayStr(), t.due),
         }, true);
         nextId = next.id;
       }
@@ -205,7 +226,7 @@ class Store {
     log.push({ d: date, v: value });
     log.sort((a, b) => a.d.localeCompare(b.d));
     const changes = { progress: { ...t.progress, log } };
-    if (t.repeat > 0 && date >= (log[log.length - 1].d)) changes.due = addDays(date, t.repeat);
+    if (t.repeat > 0 && date >= (log[log.length - 1].d)) changes.due = nextDue(t, date);
     this.patch('tasks', id, changes);
   }
 

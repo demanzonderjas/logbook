@@ -1,6 +1,6 @@
 // Network-first service worker: works offline, never serves stale code when online.
 // Only the app itself is cached — never your data requests.
-const CACHE = 'logbook-v4';
+const CACHE = 'logbook-v6';
 const SHELL = ['./', 'index.html', 'styles.css', 'app.js', 'store.js', 'sync.js', 'notify.js', 'config.js', 'vendor/deps.js', 'manifest.json', 'icon.svg'];
 
 self.addEventListener('install', (e) => {
@@ -19,7 +19,8 @@ self.addEventListener('fetch', (e) => {
   if (e.request.method !== 'GET') return;
   if (url.origin !== location.origin) return;
   e.respondWith(
-    fetch(e.request)
+    // no-cache: always revalidate, so a fresh app.js never runs with a stale styles.css from the HTTP cache.
+    fetch(e.request, { cache: 'no-cache' })
       .then((r) => { const copy = r.clone(); caches.open(CACHE).then((c) => c.put(e.request, copy)); return r; })
       .catch(() => caches.match(e.request)),
   );
