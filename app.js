@@ -183,6 +183,68 @@ function parseTask(text) {
   return { title, repeat, due, time };
 }
 
+// ── Progress tasks: a number you follow over time (accounts, indexed pages, kilometres…) ──
+const isProgress = (t) => !!t?.progress;
+/** "1,200" / "1.200" (thousands) → 1200; "3,5" / "3.5" → 3.5. Null when it isn't a number. */
+function parseNum(s) {
+  let x = String(s ?? '').trim().replace(/\s/g, '');
+  if (!x) return null;
+  x = /^[+-]?\d{1,3}([.,]\d{3})+$/.test(x) ? x.replace(/[.,]/g, '') : x.replace(/,/g, '.');
+  const n = Number(x);
+  return Number.isFinite(n) ? n : null;
+}
+const fmtNum = (n) => n == null ? '–' : n.toLocaleString(LOCALE, { maximumFractionDigits: 2 });
+const fmtDelta = (n) => (n > 0 ? '+' : n < 0 ? '−' : '±') + fmtNum(Math.abs(n));
+/** Latest reading, the one before, and how far along the target. */
+function progressInfo(t) {
+  const log = t.progress?.log || [];
+  const last = log[log.length - 1], prev = log[log.length - 2];
+  const target = t.progress?.target ?? null;
+  const first = log[0]?.v ?? 0;
+  // Counting up: how far from zero to the target. Counting down (open bugs 120 → 0): how far from the first reading.
+  const from = target < first ? first : 0;
+  const pct = target != null && last ? Math.max(0, Math.min(100, target === from ? 100 : ((last.v - from) / (target - from)) * 100)) : null;
+  return { log, last, prev, target, unit: t.progress?.unit || '', delta: last && prev ? last.v - prev.v : null, pct };
+}
+/** "Indexed pages 1200/5000" → title, first reading 1200, target 5000. "Accounts 340" → first reading only. */
+function parseProgress(text) {
+  const n = '([+-]?\\d[\\d.,]*)';
+  let m = text.match(new RegExp(`\\s+${n}\\s*(?:/|of|→|->|to)\\s*${n}\\s*$`, 'i'));
+  if (m) return { title: text.slice(0, m.index).trim() || text, value: parseNum(m[1]), target: parseNum(m[2]) };
+  m = text.match(new RegExp(`\\s+${n}\\s*$`));
+  if (m) return { title: text.slice(0, m.index).trim() || text, value: parseNum(m[1]), target: null };
+  return { title: text, value: null, target: null };
+}
+function addProgress(text, project = '') {
+  const p = parseProgress(text);
+  const t = store.add('tasks', { title: p.title, done: false, projectId: project || null, due: null, time: null, remind: null, notes: '', repeat: null,
+    progress: { unit: '', target: p.target, log: p.value != null ? [{ d: todayStr(), v: p.value }] : [] } });
+  openTask(t.id);
+  $(p.value == null ? '.pp-input' : '[data-bind$=":progress.unit"]', taskDlg)?.focus();
+}
+function sparkline(log, w = 320, h = 56) {
+  if (log.length < 2) return '';
+  const xs = log.map((e) => asDate(e.d).getTime()), vs = log.map((e) => e.v);
+  const [x0, x1] = [Math.min(...xs), Math.max(...xs)], [y0, y1] = [Math.min(...vs), Math.max(...vs)];
+  const pad = 4;
+  const pt = (e, i) => [pad + (x1 === x0 ? i / (log.length - 1) : (xs[i] - x0) / (x1 - x0)) * (w - pad * 2),
+    pad + (y1 === y0 ? 0.5 : 1 - (e.v - y0) / (y1 - y0)) * (h - pad * 2)];
+  const pts = log.map(pt);
+  const line = pts.map((p) => p.map((n) => n.toFixed(1)).join(',')).join(' ');
+  const [lx, ly] = pts[pts.length - 1];
+  return `<svg class="spark" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" aria-hidden="true">
+    <polygon points="${pad},${h} ${line} ${(w - pad).toFixed(1)},${h}" class="spark-fill"/>
+    <polyline points="${line}" class="spark-line" vector-effect="non-scaling-stroke"/>
+    <circle cx="${lx.toFixed(1)}" cy="${ly.toFixed(1)}" r="3" class="spark-dot"/></svg>`;
+}
+/** The compact part of a progress task's row: "1,240 / 5,000 accounts", a little bar, the last change. */
+function progressMeta(t) {
+  const { last, target, unit, delta, pct } = progressInfo(t);
+  const val = last ? `${fmtNum(last.v)}${target != null ? ` / ${fmtNum(target)}` : ''}${unit ? ` ${esc(unit)}` : ''}` : 'No value yet';
+  return `<span class="chip pchip" title="${last ? `Last logged ${fmt(last.d, { day: 'numeric', month: 'short' })}` : ''}">${pct != null ? `<span class="pbar"><span style="width:${pct}%"></span></span>` : ''}${val}</span>`
+    + (delta ? `<span class="chip delta ${delta > 0 ? 'up' : 'down'}">${fmtDelta(delta)}</span>` : '');
+}
+
 const REMINDERS = [['', 'No reminder'], ['0', 'At the time'], ['5', '5 min before'], ['15', '15 min before'],
   ['30', '30 min before'], ['60', '1 hour before'], ['1440', '1 day before']];
 const DEFAULT_REMIND = 15;
@@ -200,6 +262,13 @@ const projChip = (p) => p ? `<a class="chip proj" href="#/project/${p.id}" style
 function taskRow(t, { showProject = true } = {}) {
   const p = showProject && t.projectId && store.get('projects', t.projectId);
   const d = t.due && !t.done ? dueInfo(t.due) : null;
+  if (isProgress(t)) return `<li class="task is-progress ${t.done ? 'done' : ''}">
+    <button class="check" data-action="toggle" data-id="${t.id}" aria-label="Finish tracking" title="${t.done ? 'Track again' : 'Finish tracking'}">${icon('check')}</button>
+    <input class="task-title" value="${esc(t.title)}" data-bind="tasks:${t.id}:title" aria-label="What you track">
+    <span class="task-meta">${projChip(p)}${progressMeta(t)}${d ? `<span class="chip ${d.cls}" title="Next check-in">${d.label}</span>` : ''}</span>
+    ${t.done ? '' : `<button class="icon-btn log" data-action="log-progress" data-id="${t.id}" aria-label="Log a value" title="Log a value">${icon('plus')}</button>`}
+    <button class="icon-btn more" data-action="task-menu" data-id="${t.id}" aria-label="Details">${icon('more')}</button>
+  </li>`;
   return `<li class="task ${t.done ? 'done' : ''}">
     <button class="check" data-action="toggle" data-id="${t.id}" aria-label="Complete">${icon('check')}</button>
     <input class="task-title" value="${esc(t.title)}" data-bind="tasks:${t.id}:title" aria-label="Task">
@@ -211,7 +280,7 @@ const taskList = (ts, o) => ts.length ? `<ul class="tasks">${ts.map((t) => taskR
 
 function capture({ project = '', due = '', kinds = ['task', 'note'], placeholder } = {}) {
   const k = kinds.includes(ui.capture) ? ui.capture : kinds[0];
-  const ph = placeholder || (k === 'task' ? 'Add a task…' : k === 'book' ? 'Book title…' : k === 'recipe' ? 'Recipe name…' : 'New note title…');
+  const ph = placeholder || (k === 'task' ? 'Add a task…' : k === 'book' ? 'Book title…' : k === 'recipe' ? 'Recipe name…' : k === 'progress' ? 'What are you tracking? e.g. Indexed pages 1200/5000' : 'New note title…');
   return `<form class="capture" data-capture data-project="${project}" data-due="${due}" data-kind="${k}">
     ${icon('plus')}
     <input name="text" placeholder="${ph}" autocomplete="off" enterkeyhint="done">
@@ -234,10 +303,12 @@ function noteCard(n) {
 }
 
 const sortOpen = (a, b) => (a.due || '9999').localeCompare(b.due || '9999') || (a.time || '99').localeCompare(b.time || '99') || a.created - b.created;
+/** Check-ins that are due first, then the rest by name. */
+const sortProgress = (a, b) => (a.due || '9999').localeCompare(b.due || '9999') || a.title.localeCompare(b.title);
 const openTasks = () => store.all('tasks').filter((t) => !t.done);
 /** Appointments (anything with a time), routines that skip days and anything planned
  *  for a later day live under Scheduled. Tasks keeps what's undated or due by today. */
-const isScheduled = (t) => (t.repeat ? t.repeat > 1 : !!t.time) || (!t.done && !!t.due && t.due > todayStr());
+const isScheduled = (t) => !isProgress(t) && ((t.repeat ? t.repeat > 1 : !!t.time) || (!t.done && !!t.due && t.due > todayStr()));
 /** Open, untimed, non-repeating tasks planned for a later day. */
 const isPlanned = (t) => !t.repeat && !t.time;
 /** Open tasks bucketed by when they're due. */
@@ -298,11 +369,12 @@ function tasksView() {
   const projects = store.all('projects').filter((p) => p.status !== 'done');
   const f = ui.taskFilter;
   const match = (x) => f === 'all' || (f === 'none' ? !x.projectId : x.projectId === f);
-  const open = openTasks().filter((x) => match(x) && !isScheduled(x)).sort(sortOpen);
+  const open = openTasks().filter((x) => match(x) && !isScheduled(x) && !isProgress(x)).sort(sortOpen);
+  const prog = openTasks().filter((x) => match(x) && isProgress(x)).sort(sortProgress);
   const scheduled = openTasks().filter((x) => match(x) && isScheduled(x)).length;
   const done = store.all('tasks').filter((x) => x.done && match(x) && !isScheduled(x)).sort((a, b) => (b.doneAt || 0) - (a.doneAt || 0));
-  return `<header class="page-head"><p class="eyebrow">${open.length} open</p><h1>Tasks</h1></header>
-    ${capture({ kinds: ['task'], project: f !== 'all' && f !== 'none' ? f : '' })}
+  return `<header class="page-head"><p class="eyebrow">${open.length} open${prog.length ? ` · ${prog.length} tracked` : ''}</p><h1>Tasks</h1></header>
+    ${capture({ kinds: ['task', 'progress'], project: f !== 'all' && f !== 'none' ? f : '' })}
     <div class="tabs">
       <button class="${f === 'all' ? 'on' : ''}" data-action="filter" data-id="all">Everything</button>
       ${projects.map((p) => `<button class="${f === p.id ? 'on' : ''}" data-action="filter" data-id="${p.id}" style="--c:${color(p.color)}"><span class="dot"></span>${esc(p.name)}</button>`).join('')}
@@ -312,6 +384,7 @@ function tasksView() {
       ${open.length ? groupList(byWhen(open, t), { showProject: f === 'all' }) : '<p class="empty">All clear.</p>'}
       ${scheduled ? `<p class="subtle" style="font-size:14px;margin-top:14px"><a class="link-btn with-icon" href="#/scheduled">${icon('calendar')} ${scheduled} upcoming, timed or repeating in Scheduled</a></p>` : ''}
     </section>
+    ${prog.length ? `<section><h2>Progress</h2>${taskList(prog, { showProject: f === 'all' })}</section>` : ''}
     ${done.length ? `<section><h2>Completed <span class="spacer"></span><button class="link-btn" data-action="show-done">${ui.showDone ? 'Hide' : `Show ${done.length}`}</button></h2>
       ${ui.showDone ? taskList(done.slice(0, 50), { showProject: f === 'all' }) : ''}</section>` : ''}`;
 }
@@ -365,7 +438,8 @@ function projectView(id) {
   const p = store.get('projects', id);
   if (!p) return notFound();
   const ts = store.all('tasks').filter((t) => t.projectId === id);
-  const open = ts.filter((t) => !t.done && !isScheduled(t)).sort(sortOpen);
+  const open = ts.filter((t) => !t.done && !isScheduled(t) && !isProgress(t)).sort(sortOpen);
+  const prog = ts.filter((t) => !t.done && isProgress(t)).sort(sortProgress);
   const done = ts.filter((t) => t.done && !isScheduled(t)).sort((a, b) => (b.doneAt || 0) - (a.doneAt || 0));
   const sched = ts.filter((t) => !t.done && isScheduled(t)).sort(sortOpen);
   // Only what's due today (or overdue) by default; the rest waits behind a toggle.
@@ -384,11 +458,12 @@ function projectView(id) {
       </select></label>
       <span class="prop">Colour <span class="swatches">${Object.keys(COLORS).map((c) => `<button class="swatch ${p.color === c ? 'on' : ''}" style="--c:${COLORS[c]}" data-action="color" data-id="${id}:${c}" aria-label="${c}"></button>`).join('')}</span></span>
     </div>
-    ${capture({ project: id })}
+    ${capture({ project: id, kinds: ['task', 'progress', 'note'] })}
     <section><h2>Tasks</h2>
       ${open.length ? taskList(open, { showProject: false }) : '<p class="empty">No open tasks.</p>'}
       ${done.length ? `<div class="group-label"><button class="link-btn" data-action="show-done">${ui.showDone ? 'Hide' : 'Show'} ${done.length} completed</button></div>${ui.showDone ? taskList(done, { showProject: false }) : ''}` : ''}
     </section>
+    ${prog.length ? `<section><h2>Progress</h2>${taskList(prog, { showProject: false })}</section>` : ''}
     ${sched.length ? `<section><h2>Scheduled</h2>
       ${shown.length ? groupList([['Planned', planned], ['Appointments', appts], ['Repeating', routines]], { showProject: false }) : '<p class="empty">Nothing scheduled for today.</p>'}
       ${later.length ? `<div class="group-label"><button class="link-btn" data-action="show-later">${ui.showLater ? 'Hide' : 'Show'} ${later.length} upcoming</button></div>` : ''}
@@ -533,7 +608,7 @@ document.addEventListener('focusout', () => setTimeout(() => {
 
 function renderSidebar() {
   const open = openTasks();
-  $('#openCount').textContent = open.filter((t) => !isScheduled(t)).length || '';
+  $('#openCount').textContent = open.filter((t) => !isScheduled(t) && !isProgress(t)).length || '';
   $('#sideProjects').innerHTML = store.all('projects').filter((p) => p.status === 'active').map((p) =>
     `<a class="side-project" href="#/project/${p.id}" style="--c:${color(p.color)}"><span class="dot"></span>${esc(p.name)}</a>`).join('')
     || '<p class="subtle" style="font-size:13px;padding:0 10px;margin:0">No projects yet</p>';
@@ -578,12 +653,17 @@ const taskDlg = $('#taskDialog');
 function openTask(id) {
   const t = store.get('tasks', id);
   if (!t) return;
-  const status = t.done
+  const prog = isProgress(t);
+  const status = prog ? (t.done
+    ? `${icon('check')} Finished tracking${t.doneAt ? ` ${fmt(tsDay(t.doneAt), { day: 'numeric', month: 'short' })}` : ''} <span class="spacer"></span><span class="link-btn">Track again</span>`
+    : `<span class="ring"></span> Tracking <span class="spacer"></span><span class="link-btn">Finish</span>`)
+    : t.done
     ? `${icon('check')} Completed${t.doneAt ? ` ${fmt(tsDay(t.doneAt), { day: 'numeric', month: 'short' })}` : ''} <span class="spacer"></span><span class="link-btn">Reopen</span>`
     : `<span class="ring"></span> Open <span class="spacer"></span><span class="link-btn">Mark done</span>`;
   taskDlg.innerHTML = `<form method="dialog" class="sheet" data-task="${id}">
     <button type="button" class="sheet-status ${t.done ? 'is-done' : ''}" data-action="toggle" data-id="${id}">${status}</button>
-    <input class="sheet-title" value="${esc(t.title)}" data-bind="tasks:${id}:title" autofocus>
+    <input class="sheet-title" value="${esc(t.title)}" data-bind="tasks:${id}:title" ${prog ? '' : 'autofocus'}>
+    ${prog ? progressPanel(t) : ''}
     <div class="row">
       <label>Project<select data-bind="tasks:${id}:projectId"><option value="">— None</option>${store.all('projects').map((p) => `<option value="${p.id}" ${t.projectId === p.id ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select></label>
       <label>Due<input type="date" value="${t.due || ''}" data-bind="tasks:${id}:due"></label>
@@ -592,14 +672,61 @@ function openTask(id) {
       <label>Time<input type="time" value="${t.time || ''}" data-bind="tasks:${id}:time"></label>
       <label>Reminder<select data-bind="tasks:${id}:remind">${REMINDERS.map(([v, l]) => `<option value="${v}" ${String(t.remind ?? '') === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
     </div>
-    <label>Repeat
+    <label>${prog ? 'Check in' : 'Repeat'}
       <span class="repeat-input">every <input type="number" min="1" max="365" inputmode="numeric" value="${t.repeat || ''}" placeholder="–" data-bind="tasks:${id}:repeat"> days</span>
-      <span class="hint">Leave empty for a one-off. When you tick it off, the next one appears that many days later.</span>
+      <span class="hint">${prog ? 'Optional. Each time you log a value, it comes back on Today that many days later.' : 'Leave empty for a one-off. When you tick it off, the next one appears that many days later.'}</span>
     </label>
     <textarea data-bind="tasks:${id}:notes" placeholder="Notes, links, details…">${esc(t.notes)}</textarea>
     <div class="sheet-actions"><button type="button" class="btn danger" data-action="del-task" data-id="${id}">Delete</button><button class="btn primary">Done</button></div>
   </form>`;
   if (!taskDlg.open) taskDlg.showModal();
+}
+/** The heart of a progress task's sheet: where it stands, the trend, a place to log the next value, and the history. */
+function progressPanel(t) {
+  const { log, last, target, unit, pct } = progressInfo(t);
+  const u = unit ? ` ${esc(unit)}` : '';
+  const recent = log.slice(-10).reverse();
+  return `<div class="pp">
+    <div class="pp-head">
+      <span class="pp-value">${last ? fmtNum(last.v) : '–'}</span>
+      <span class="pp-of">${target != null ? `of ${fmtNum(target)}` : ''}${u}</span>
+      ${pct != null ? `<span class="pp-pct">${Math.round(pct)}%</span>` : ''}
+    </div>
+    ${pct != null ? `<div class="pbar big"><span style="width:${pct}%"></span></div>` : ''}
+    ${sparkline(log)}
+    ${t.done ? '' : `<div class="pp-log">
+      <input class="pp-input" type="text" inputmode="decimal" autocomplete="off" placeholder="${last ? 'New value, or +50' : 'Current value'}" aria-label="New value">
+      <input class="pp-date" type="date" value="${todayStr()}" max="${todayStr()}" aria-label="Date">
+      <button type="button" class="btn primary" data-action="add-reading" data-id="${t.id}">Log</button>
+    </div>`}
+    ${recent.length ? `<ul class="pp-history">${recent.map((e) => {
+      const i = log.indexOf(e), before = log[i - 1];
+      return `<li><span class="d">${fmt(e.d, { day: 'numeric', month: 'short', ...(e.d.slice(0, 4) !== todayStr().slice(0, 4) ? { year: 'numeric' } : {}) })}</span>
+        <span class="v">${fmtNum(e.v)}${u}</span>
+        <span class="delta ${before ? (e.v > before.v ? 'up' : e.v < before.v ? 'down' : '') : ''}">${before ? fmtDelta(e.v - before.v) : 'start'}</span>
+        <button type="button" class="icon-btn" data-action="del-reading" data-id="${t.id}:${e.d}" aria-label="Remove this value">${icon('close')}</button></li>`;
+    }).join('')}</ul>${log.length > recent.length ? `<p class="hint">${log.length - recent.length} older value${log.length - recent.length === 1 ? '' : 's'} not shown</p>` : ''}` : ''}
+    <div class="row">
+      <label>Unit<input type="text" value="${esc(unit)}" data-bind="tasks:${t.id}:progress.unit" placeholder="accounts, pages, km…"></label>
+      <label>Target<input type="text" inputmode="decimal" value="${target != null ? target : ''}" data-bind="tasks:${t.id}:progress.target" placeholder="Optional"></label>
+    </div>
+  </div>`;
+}
+/** Log what's in the sheet's value field. "+50" / "-3" add to the last value. */
+function addReading(id) {
+  const t = store.get('tasks', id), input = $('.pp-input', taskDlg);
+  if (!t || !input) return;
+  const raw = input.value.trim();
+  const n = parseNum(raw);
+  if (n == null) { input.focus(); return toast('Type a number, like 1200 or +50'); }
+  const last = progressInfo(t).last;
+  const value = /^[+-]/.test(raw) && last ? last.v + n : n;
+  const date = $('.pp-date', taskDlg)?.value || todayStr();
+  store.logProgress(id, value, date);
+  openTask(id);
+  $('.pp-input', taskDlg)?.focus();
+  const after = store.get('tasks', id);
+  if (after.repeat && after.due) toast(`Logged · next check-in ${dueInfo(after.due).label}`);
 }
 taskDlg.addEventListener('close', render);
 taskDlg.addEventListener('click', (e) => { if (e.target === taskDlg) taskDlg.close(); });
@@ -614,6 +741,9 @@ const actions = {
     if (taskDlg.open && $('[data-task]', taskDlg)?.dataset.task === id) openTask(id);
   },
   'task-menu': openTask,
+  'log-progress'(id) { openTask(id); $('.pp-input', taskDlg)?.focus(); },
+  'add-reading': addReading,
+  'del-reading'(arg) { const [id, d] = arg.split(':'); store.removeReading(id, d); openTask(id); },
   'del-task'(id) { store.remove('tasks', id); taskDlg.close(); },
   'capture-kind'(k) { ui.capture = k; ui.focus = '[data-capture] input'; render(); },
   filter(id) { ui.taskFilter = id; render(); },
@@ -704,21 +834,26 @@ document.addEventListener('input', (e) => {
   if (!b || !LIVE(el)) return;
   const [coll, id, field] = b.split(':');
   let changes = { [field]: el.value };
+  if (field.startsWith('progress.')) {
+    const rec = store.get(coll, id), key = field.slice(9);
+    changes = { progress: { ...rec.progress, [key]: key === 'target' ? parseNum(el.value) : el.value.trim() } };
+  }
   if (field === 'tags') changes.tags = el.value.split(',').map((s) => s.trim()).filter(Boolean);
   if (field === 'time') {
     const rec = store.get(coll, id);
     const form = el.closest('form');
     changes.time = el.value || null;
-    if (changes.time && !rec?.due) { changes.due = todayStr(); const d = form?.querySelector('input[type=date]'); if (d) d.value = changes.due; }
+    if (changes.time && !rec?.due) { changes.due = todayStr(); const d = form?.querySelector('input[data-bind$=":due"]'); if (d) d.value = changes.due; }
     if (changes.time && rec?.remind === undefined) { changes.remind = DEFAULT_REMIND; const r = form?.querySelector('select[data-bind$=":remind"]'); if (r) r.value = String(DEFAULT_REMIND); }
   }
   if (field === 'repeat') {
     const n = parseInt(el.value, 10);
     changes.repeat = n > 0 ? Math.min(n, 365) : null;
-    // A repeating task needs a start date; default to today.
-    if (changes.repeat && !store.get(coll, id)?.due) {
-      changes.due = todayStr();
-      const dateInput = el.closest('form')?.querySelector('input[type=date]');
+    // A repeating task needs a start date; default to today. A progress task's next check-in counts from its last value.
+    const rec = store.get(coll, id), last = isProgress(rec) && progressInfo(rec).last;
+    if (changes.repeat && (last || !rec?.due)) {
+      changes.due = last ? addDays(last.d, changes.repeat) : todayStr();
+      const dateInput = el.closest('form')?.querySelector('input[data-bind$=":due"]');
       if (dateInput) dateInput.value = changes.due;
     }
   }
@@ -737,6 +872,7 @@ document.addEventListener('change', (e) => {
 document.addEventListener('keydown', (e) => {
   if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); openSearch(); }
   if (e.key === 'Enter' && e.target.classList?.contains('task-title')) e.target.blur();
+  if (e.key === 'Enter' && e.target.classList?.contains('pp-input')) { e.preventDefault(); addReading($('[data-task]', taskDlg)?.dataset.task); }
   if (e.key === 'Escape' && e.target.classList?.contains('prose-edit')) e.target.blur();
   if (e.key === 'Escape' && document.body.classList.contains('focus-mode') && !$('dialog[open]')) location.hash = ui.backHash;
 });
@@ -793,7 +929,10 @@ document.addEventListener('submit', (e) => {
   const text = f.text.value.trim();
   if (!text) return;
   const { kind, project, due } = f.dataset;
-  if (kind === 'task') {
+  if (kind === 'progress') {
+    f.text.value = '';
+    addProgress(text, project);
+  } else if (kind === 'task') {
     addTask(text, { project, due, quiet: true });
     ui.focus = '[data-capture] input';
     render();
@@ -842,7 +981,7 @@ sIn.addEventListener('input', () => {
     const p = t.projectId && store.get('projects', t.projectId);
     const where = p ? ` · ${p.name}` : '';
     const when = t.doneAt ? ' ' + fmt(tsDay(t.doneAt), { day: 'numeric', month: 'short' }) : '';
-    r.push(['#', t.done ? 'check' : 'tasks', t.title, (t.done ? 'Done' + when : isScheduled(t) ? 'Scheduled' : 'Task') + where, t.id]);
+    r.push(['#', t.done ? 'check' : 'tasks', t.title, (t.done ? 'Done' + when : isProgress(t) ? `Progress · ${fmtNum(progressInfo(t).last?.v)}` : isScheduled(t) ? 'Scheduled' : 'Task') + where, t.id]);
   });
   Object.entries(store.data.days).forEach(([d, v]) => hit(v.body) && r.push([`#/write/${d}`, 'journal', fmt(d, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' }), plain(v.body, 40)]));
   sRes.innerHTML = r.slice(0, 30).map(([h, i, t, s, task], k) => `<li><a href="${h}" class="${k ? '' : 'sel'}"${task ? ` data-task="${task}"` : ''}>${icon(i)}<span class="t">${esc(t)}</span><small>${esc(s)}</small></a></li>`).join('')

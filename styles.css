@@ -358,3 +358,48 @@ body.typing .write-bar:hover { opacity: 1; }
   .capture input, .task-title, .sheet textarea, .sheet select, .sheet input[type=date], .sheet input[type=time],
   .repeat-input input, .inline-form input, .stack-form input, .prop input, .prop select { font-size: 16px; }
 }
+
+/* ── Progress tasks ─────────────────────────────────────────── */
+.pbar { display: inline-block; width: 34px; height: 4px; border-radius: 4px; background: var(--line); overflow: hidden; flex: none; }
+.pbar span { display: block; height: 100%; background: var(--accent); border-radius: 4px; }
+.pbar.big { display: block; width: 100%; height: 6px; }
+.chip.pchip { font-variant-numeric: tabular-nums; gap: 7px; }
+.chip.delta { font-variant-numeric: tabular-nums; }
+.chip.delta.up, .pp-history .delta.up { color: var(--accent); }
+.chip.delta.down, .pp-history .delta.down { color: var(--warn); }
+.task.is-progress .check { border-radius: 6px; }
+.task .log { width: 28px; height: 28px; color: var(--muted); }
+.task .log svg { width: 16px; height: 16px; }
+.task .log:hover { color: var(--accent); }
+.pp { display: flex; flex-direction: column; gap: 12px; padding: 14px; border-radius: 12px; background: var(--surface-2); }
+.pp-head { display: flex; align-items: baseline; gap: 8px; }
+.pp-value { font: 500 34px/1 var(--serif); font-variant-numeric: tabular-nums; color: var(--ink); }
+.pp-of { color: var(--ink-2); font-size: 15px; }
+.pp-pct { margin-left: auto; color: var(--accent); font-size: 14px; font-variant-numeric: tabular-nums; }
+.spark { display: block; width: 100%; height: 56px; }
+.spark-line { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.spark-fill { fill: var(--accent-soft); opacity: .7; }
+.spark-dot { fill: var(--accent); }
+.pp-log { display: flex; gap: 8px; }
+.pp-log .pp-input { flex: 1; min-width: 0; }
+.pp .row input, .pp-log input { border: 1px solid var(--line); background: var(--bg); border-radius: 9px; padding: 7px 9px; outline: 0; font-size: 15px; }
+.pp-log input:focus, .pp .row input:focus { border-color: var(--accent); }
+.pp-date { width: 140px; }
+.pp-history { list-style: none; margin: 0; padding: 0; font-size: 14px; }
+.pp-history li { display: grid; grid-template-columns: 90px 1fr auto 24px; align-items: center; gap: 8px; padding: 3px 0; border-top: 1px solid var(--line); }
+.pp-history li:first-child { border-top: 0; }
+.pp-history .d { color: var(--muted); }
+.pp-history .v, .pp-history .delta { font-variant-numeric: tabular-nums; }
+.pp-history .delta { color: var(--muted); font-size: 13px; }
+.pp-history .icon-btn { width: 24px; height: 24px; opacity: 0; color: var(--muted); }
+.pp-history li:hover .icon-btn, .pp-history .icon-btn:focus-visible { opacity: 1; }
+.pp-history .icon-btn svg { width: 13px; height: 13px; }
+@media (hover: none) { .pp-history .icon-btn { opacity: .6; } }
+@media (max-width: 760px) {
+  .task.is-progress { flex-wrap: wrap; row-gap: 2px; }
+  .task.is-progress .task-meta { order: 5; flex-basis: 100%; padding-left: 32px; flex-wrap: wrap; }
+  .pp-log input, .pp .row input { font-size: 16px; }
+  .pp-log { flex-wrap: wrap; }
+  .pp-log .pp-input { flex-basis: 100%; }
+  .pp-date { flex: 1; width: auto; }
+}

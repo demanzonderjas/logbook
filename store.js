@@ -179,7 +179,8 @@ class Store {
     if (!t) return;
     if (!t.done) {
       let nextId = null;
-      if (t.repeat > 0) {
+      // Progress tasks repeat as check-ins (see logProgress); ticking one off means you're done tracking it.
+      if (t.repeat > 0 && !t.progress) {
         const next = this.add('tasks', {
           title: t.title, done: false, projectId: t.projectId, notes: t.notes, repeat: t.repeat, time: t.time || null, remind: t.remind ?? null,
           due: addDays(todayStr(), t.repeat),
@@ -193,6 +194,25 @@ class Store {
       if (next && !next.done && next.updated === next.created) this.remove('tasks', next.id, true);
       this.patch('tasks', id, { done: false, doneAt: null, nextId: null });
     }
+  }
+
+  // ── Progress tasks ──────────────────────────────────────────
+  /** Record a reading (one per day; a second one that day replaces it). A check-in rhythm moves the due date on. */
+  logProgress(id, value, date = todayStr()) {
+    const t = this.get('tasks', id);
+    if (!t?.progress) return;
+    const log = (t.progress.log || []).filter((e) => e.d !== date);
+    log.push({ d: date, v: value });
+    log.sort((a, b) => a.d.localeCompare(b.d));
+    const changes = { progress: { ...t.progress, log } };
+    if (t.repeat > 0 && date >= (log[log.length - 1].d)) changes.due = addDays(date, t.repeat);
+    this.patch('tasks', id, changes);
+  }
+
+  removeReading(id, date) {
+    const t = this.get('tasks', id);
+    if (!t?.progress) return;
+    this.patch('tasks', id, { progress: { ...t.progress, log: (t.progress.log || []).filter((e) => e.d !== date) } });
   }
 
   // ── Sync support ────────────────────────────────────────────
