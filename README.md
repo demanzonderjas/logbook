@@ -76,6 +76,17 @@ One-time setup (already done for logbook.puzzel.org):
 
 Recent deliveries: `select * from net._http_response order by created desc limit 5;` and `select * from public.reminders_sent order by sent_at desc limit 5;`
 
+## Calendar feed (Google / Apple Calendar)
+
+*Settings → Calendar → Get calendar link* gives a secret link to your appointments (tasks with a date and a time) as an `.ics` feed, served by [`api/calendar.js`](api/calendar.js). Add it in Google Calendar (*Other calendars → + → From URL*, or the *Add to Google Calendar* button) or Apple Calendar. It is one-way: Logbook → calendar.
+
+- Repeating appointments repeat in the calendar too; ticked-off ones stay for 90 days, marked ✓.
+- Appointments have no length, so each shows as 1 hour.
+- Google re-reads subscribed calendars on its own schedule (usually every few hours); that can't be sped up.
+- *New link* replaces the token (the old link stops working); *Turn off* removes it.
+
+One-time setup: run [`supabase/calendar.sql`](supabase/calendar.sql) in the Supabase SQL editor. The endpoint uses the same `SUPABASE_URL` and `SUPABASE_SECRET_KEY` as the reminder push.
+
 ## How sync works
 
 Every record (project, task, note, day entry) carries the time it was last edited. Changes are pushed a moment after you make them and arrive on your other devices live. When the same item is edited in two places, the newest edit wins. Deletions sync too.

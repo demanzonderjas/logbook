@@ -154,6 +154,21 @@ export const sync = {
     localStorage.setItem(DEVICE_KEY, token);
     return data === true;
   },
+
+  /** The secret token for this account's calendar feed (see supabase/calendar.sql). `reset` makes a new one. */
+  async calendarToken(reset = false) {
+    if (!client || !this.user) throw new Error('Sign in first.');
+    const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+    const { data, error } = await client.rpc('calendar_feed_token', { p_tz: tz, p_reset: reset });
+    if (error) throw error;
+    return data;
+  },
+
+  async calendarOff() {
+    if (!client || !this.user) throw new Error('Sign in first.');
+    const { error } = await client.rpc('calendar_feed_off');
+    if (error) throw error;
+  },
 };
 
 const DEVICE_KEY = 'logbook:push-token';

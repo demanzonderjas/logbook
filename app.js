@@ -783,6 +783,20 @@ const actions = {
   'sync-now'() { sync.syncNow(); },
   async 'sign-out'() { if (confirm('Sign out? Everything stays on this device.')) await sync.signOut(); },
   'signin-mode'(mode) { ui.signin = { ...ui.signin, mode, error: '', notice: '' }; refreshSettings(); },
+  async 'cal-feed'(what) {
+    if (what === 'copy') { if (await copyText(feedURL(ui.calFeed.token))) toast('Calendar link copied'); return; }
+    if (what === 'reset' && !confirm('Make a new link? The old one stops working, so calendars that use it need the new link.')) return;
+    if (what === 'off' && !confirm('Turn off the calendar link? Calendars that use it stop updating.')) return;
+    ui.calFeed = { ...ui.calFeed, busy: true, error: '' }; refreshSettings();
+    try {
+      if (what === 'off') { await sync.calendarOff(); ui.calFeed = {}; }
+      else ui.calFeed = { token: await sync.calendarToken(what === 'reset') };
+    } catch (e) {
+      ui.calFeed = { ...ui.calFeed, busy: false, error: navigator.onLine ? 'Could not reach the server. Try again in a moment.' : 'You’re offline.' };
+      console.error(e);
+    }
+    refreshSettings();
+  },
   export() {
     const blob = new Blob([store.exportJSON()], { type: 'application/json' });
     const a = document.createElement('a');
@@ -1046,9 +1060,44 @@ function settingsHTML() {
   return `<div class="sheet settings">
     <div class="sheet-head"><h3>Settings</h3><button class="icon-btn" data-action="close-settings" aria-label="Close">${icon('close')}</button></div>
     <div class="set-block"><h2>Sync</h2>${body}</div>
+    ${sync.user ? `<div class="set-block"><h2>Calendar</h2>${calendarHTML()}</div>` : ''}
     <div class="set-block"><h2>Appearance</h2><div class="seg">${['auto', 'light', 'dark'].map((t) => `<button class="${theme === t ? 'on' : ''}" data-action="set-theme" data-id="${t}">${t[0].toUpperCase() + t.slice(1)}</button>`).join('')}</div></div>
     <div class="set-block"><h2>Backup</h2><div class="row"><button class="btn" data-action="export">${icon('download')} Export</button><button class="btn" data-action="import">${icon('upload')} Import</button></div></div>
   </div>`;
+}
+
+async function copyText(text) {
+  try { await navigator.clipboard.writeText(text); return true; } catch {}
+  const ta = Object.assign(document.createElement('textarea'), { value: text });
+  ta.style.cssText = 'position:fixed;opacity:0;pointer-events:none';
+  document.body.appendChild(ta); ta.select();
+  const ok = document.execCommand('copy');
+  ta.remove();
+  return ok;
+}
+
+// The feed is served by the live site, also when the app runs from the iOS bundle or localhost.
+const FEED_ORIGIN = 'https://logbook.puzzel.org';
+const feedURL = (token) => `${FEED_ORIGIN}/api/calendar?t=${token}`;
+
+/** Settings → Calendar: a secret link to your appointments, for Google or Apple Calendar to subscribe to. */
+function calendarHTML() {
+  const f = ui.calFeed || {};
+  if (!f.token) {
+    return `<p class="subtle">Show your appointments in Google Calendar or Apple Calendar. They follow along as you add or change them here.</p>
+      ${f.error ? `<p class="err">${esc(f.error)}</p>` : ''}
+      <div class="row"><button class="btn" data-action="cal-feed" data-id="get" ${f.busy ? 'disabled' : ''}>${icon('calendar')} ${f.busy ? 'Getting link…' : 'Get calendar link'}</button></div>`;
+  }
+  const url = feedURL(f.token), webcal = url.replace(/^https:/, 'webcal:');
+  return `<input class="feed-url" readonly value="${esc(url)}" aria-label="Calendar link" onclick="this.select()">
+    <div class="row">
+      <a class="btn primary" href="https://calendar.google.com/calendar/r?cid=${encodeURIComponent(webcal)}" target="_blank" rel="noopener">Add to Google Calendar</a>
+      <a class="btn" href="${esc(webcal)}">Apple Calendar</a>
+      <button class="btn" data-action="cal-feed" data-id="copy">Copy</button>
+    </div>
+    <p class="hint">Keep this link private: anyone who has it can see your appointments. Google checks it for changes every few hours. Appointments without a length show as 1 hour.</p>
+    ${f.error ? `<p class="err">${esc(f.error)}</p>` : ''}
+    <div class="row"><button class="link-btn" data-action="cal-feed" data-id="reset" ${f.busy ? 'disabled' : ''}>New link</button><button class="link-btn" data-action="cal-feed" data-id="off" ${f.busy ? 'disabled' : ''}>Turn off</button></div>`;
 }
 
 function refreshSettings() {
